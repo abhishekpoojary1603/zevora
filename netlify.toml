@@ -2,11 +2,12 @@
 # Works cleanly when your friend connects the GitHub repo root directly to Netlify.
 [build]
   base = "."
-  command = "npm run build:shared && npm run build:web"
+  command = "npm install --no-save --no-audit --no-fund @rollup/rollup-linux-x64-gnu@4.71.1 @esbuild/linux-x64@0.25.12 && npm run build:shared && npm run build:web"
   publish = "apps/web/dist"
 
 [build.environment]
   NODE_VERSION = "22"
+  NPM_FLAGS = "--include=optional"
 
 # Single Page App fallback so routes like /collections/daisy-treatment work on refresh
 [[redirects]]
