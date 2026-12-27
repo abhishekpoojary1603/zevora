@@ -1,0 +1,244 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --color-wine: #541320;
+    --color-rose: #c84b65;
+    --color-blush: #fcece8;
+    --color-gold: #c9a45c;
+    --color-ivory: #fff8f1;
+    --color-ink: #2b171b;
+    --shadow-soft: 0 8px 30px -10px rgba(84, 19, 32, 0.12);
+    --shadow-luxury: 0 20px 50px -18px rgba(84, 19, 32, 0.22);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: var(--color-ivory);
+    color: var(--color-ink);
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: 'Playfair Display', Georgia, serif;
+  }
+
+  :focus-visible {
+    outline: 2px solid #c9a45c;
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .glass-card {
+    background: rgba(255, 252, 248, 0.78);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(201, 164, 92, 0.22);
+  }
+
+  .glass-dark {
+    background: rgba(14, 27, 51, 0.68);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(201, 164, 92, 0.28);
+  }
+
+  .gold-shimmer-text {
+    background: linear-gradient(120deg, #9c7a35 10%, #e3c98d 40%, #c9a45c 60%, #9c7a35 90%);
+    background-size: 200% auto;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: shimmerSweep 4s linear infinite;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-wine px-6 py-3 text-sm font-medium text-ivory shadow-soft transition-all duration-300 hover:bg-wine-600 hover:shadow-luxury active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-gold {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-gold-gradient px-6 py-3 text-sm font-semibold text-wine-900 shadow-gold transition-all duration-300 hover:brightness-105 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border border-wine/20 bg-ivory-card px-6 py-3 text-sm font-medium text-wine transition-all duration-300 hover:border-wine/40 hover:bg-blush/60 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .input-field {
+    @apply w-full rounded-2xl border border-wine/15 bg-ivory-card px-4 py-3 text-sm text-ink placeholder:text-ink-soft/70 transition-all duration-200 focus:border-gold focus:bg-white focus:outline-none focus:ring-2 focus:ring-gold/25;
+  }
+
+  .label-text {
+    @apply mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted;
+  }
+}
+
+@keyframes shimmerSweep {
+  0% {
+    background-position: 200% center;
+  }
+  100% {
+    background-position: -200% center;
+  }
+}
+
+@keyframes goldSweepOverlay {
+  0% {
+    transform: translate3d(-135%, 0, 0) skewX(-16deg);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(235%, 0, 0) skewX(-16deg);
+    opacity: 0;
+  }
+}
+
+@keyframes floatSlow {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(0.6deg);
+  }
+}
+
+@keyframes floatParticle {
+  0% {
+    transform: translateY(105vh) translateX(0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateY(-12vh) translateX(28px) rotate(360deg);
+    opacity: 0;
+  }
+}
+
+@keyframes fallPetal {
+  0% {
+    transform: translateY(-12vh) translateX(0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateY(48vh) translateX(35px) rotate(190deg);
+  }
+  90% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateY(108vh) translateX(-18px) rotate(380deg);
+    opacity: 0;
+  }
+}
+
+@keyframes driftSparkle {
+  0%,
+  100% {
+    transform: translateY(0) scale(0.7);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translateY(-18px) scale(1.15);
+    opacity: 0.9;
+  }
+}
+
+@keyframes giftWobble {
+  0%,
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+  20% {
+    transform: rotate(-3.5deg) scale(1.03);
+  }
+  40% {
+    transform: rotate(3.5deg) scale(1.04);
+  }
+  60% {
+    transform: rotate(-2deg) scale(1.02);
+  }
+  80% {
+    transform: rotate(1.5deg) scale(1.01);
+  }
+}
+
+.shimmer-overlay {
+  position: relative;
+  overflow: hidden;
+}
+
+.shimmer-overlay::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(245, 229, 188, 0.42) 50%,
+    transparent 100%
+  );
+  will-change: transform, opacity;
+  backface-visibility: hidden;
+  animation: goldSweepOverlay 2.2s cubic-bezier(0.22, 1, 0.36, 1) 0.45s forwards;
+  pointer-events: none;
+}
+
+.safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* Custom subtle scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #fff8f1;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(84, 19, 32, 0.22);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(84, 19, 32, 0.4);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

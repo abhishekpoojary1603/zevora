@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" width="600" height="600">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FDECEF"/>
+      <stop offset="100%" stop-color="#F3C5D0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="42%" r="45%">
+      <stop offset="0%" stop-color="#8A1C32" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#8A1C32" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#2B171B" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+  <rect width="600" height="600" fill="url(#bg)"/>
+  <circle cx="300" cy="270" r="240" fill="url(#glow)"/>
+  <circle cx="300" cy="285" r="190" fill="none" stroke="#8A1C32" stroke-opacity="0.22" stroke-width="1.5"/>
+  <g filter="url(#sh)"><circle cx="300" cy="145" r="34" fill="none" stroke="#C9A45C" stroke-width="10"/><rect x="292" y="178" width="16" height="32" rx="6" fill="#C9A45C"/><path d="M300 412 C210 340, 175 270, 222 222 C258 190, 290 215, 300 238 C310 215, 342 190, 378 222 C425 270, 390 340, 300 412 Z" fill="#FFF8F5" opacity="0.88" stroke="#C9A45C" stroke-width="5"/><ellipse cx="268" cy="285" rx="22" ry="13" transform="rotate(-30 268 285)" fill="#A61932" opacity="0.8"/><ellipse cx="330" cy="312" rx="18" ry="11" transform="rotate(20 330 312)" fill="#D9577A" opacity="0.8"/><circle cx="315" cy="260" r="6" fill="#C9A45C"/></g>
+  <text x="300" y="535" text-anchor="middle" font-family="Georgia, serif" font-size="18" letter-spacing="4" fill="#8A1C32" opacity="0.72">ROSE KEYCHAIN</text>
+</svg>

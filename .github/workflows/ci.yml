@@ -1,0 +1,47 @@
+name: Zevora CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: "postgresql://dummy:dummy@127.0.0.1:5432/zevora?schema=public"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build shared package
+        run: npm run build:shared
+
+      - name: Validate & generate Prisma client
+        run: |
+          npm run prisma:validate
+          npm run prisma:generate
+
+      - name: Build API
+        run: npm run build:api
+
+      - name: Build Web frontend
+        run: npm run build:web
+
+      - name: Run API security & business-rule unit tests
+        run: npm test --workspace=@zevora/api
+
+      - name: Production dependency audit (informational until major upgrades complete)
+        run: npm audit --omit=dev --audit-level=high || true

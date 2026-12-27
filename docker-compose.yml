@@ -1,0 +1,89 @@
+# ==============================================================================
+# Zevora Local Development Infrastructure (NOT FOR PRODUCTION)
+# All ports bind strictly to 127.0.0.1 so services are unreachable externally.
+# ==============================================================================
+services:
+  postgres:
+    image: postgres:16.6-alpine
+    container_name: zevora-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: zevora
+      POSTGRES_USER: zevora_migrator
+      POSTGRES_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:-dev_migrator_change_me}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - zevora_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zevora_migrator -d zevora"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7.4.1-alpine
+    container_name: zevora-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - zevora_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: minio/minio:RELEASE.2024-11-07T00-52-20Z
+    container_name: zevora-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-dev_minio_admin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-dev_minio_change_me}
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - zevora_minio_data:/data
+
+  # Automatically creates the private bucket (no anonymous read/write access)
+  minio-init:
+    image: minio/mc:RELEASE.2024-11-05T11-29-45Z
+    container_name: zevora-minio-init
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 4 &&
+      mc alias set local http://minio:9000 $${MINIO_ROOT_USER:-dev_minio_admin} $${MINIO_ROOT_PASSWORD:-dev_minio_change_me} &&
+      mc mb --ignore-existing local/zevora-private-uploads &&
+      mc anonymous set none local/zevora-private-uploads &&
+      exit 0
+      "
+
+  clamav:
+    image: clamav/clamav:1.4.1
+    container_name: zevora-clamav
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3310:3310"
+    volumes:
+      - zevora_clamav_data:/var/lib/clamav
+
+  mailpit:
+    image: axllent/mailpit:v1.21.5
+    container_name: zevora-mailpit
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+
+volumes:
+  zevora_pg_data:
+  zevora_redis_data:
+  zevora_minio_data:
+  zevora_clamav_data:

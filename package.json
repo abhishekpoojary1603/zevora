@@ -1,0 +1,24 @@
+{
+  "name": "zevora-monorepo",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": [
+    "packages/shared",
+    "apps/web",
+    "apps/api"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build:shared": "npm run build --workspace=@zevora/shared",
+    "build:web": "npm run build --workspace=zevora-gift-hampers",
+    "build:api": "npm run build --workspace=@zevora/api",
+    "build": "npm run build:shared && npm run build:api && npm run build:web",
+    "dev:web": "npm run dev --workspace=zevora-gift-hampers",
+    "dev:api": "npm run start:dev --workspace=@zevora/api",
+    "prisma:validate": "npm run prisma:validate --workspace=@zevora/api",
+    "prisma:generate": "npm run prisma:generate --workspace=@zevora/api",
+    "prisma:seed": "npm run prisma:seed --workspace=@zevora/api"
+  }
+}
