@@ -59,6 +59,7 @@ DECLARE
   v_order_id UUID;
   v_order_number TEXT;
   v_code public.addon_code;
+  v_seen_addons public.addon_code[] := ARRAY[]::public.addon_code[];
   v_addon RECORD;
   v_addons_snapshot JSONB := '[]'::jsonb;
   v_prod RECORD;
@@ -66,6 +67,10 @@ DECLARE
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'Authentication required';
+  END IF;
+
+  IF NULLIF(trim(COALESCE(p_idempotency_key, '')), '') IS NULL THEN
+    RAISE EXCEPTION 'Idempotency key is required';
   END IF;
 
   IF NOT public.check_rate_limit('order:' || v_uid::text, 10, 600) THEN
@@ -97,9 +102,17 @@ BEGIN
 
   v_base_paise := v_hamper.price_paise;
 
-  -- Validate add-on eligibility & compute exact paise from DB
+  -- Validate add-on eligibility, reject duplicates & compute exact paise from DB
   IF p_addon_codes IS NOT NULL THEN
     FOREACH v_code IN ARRAY p_addon_codes LOOP
+      IF v_code IS NULL THEN
+        RAISE EXCEPTION 'Invalid add-on code';
+      END IF;
+      IF v_code = ANY(v_seen_addons) THEN
+        RAISE EXCEPTION 'Duplicate add-on % is not allowed', v_code;
+      END IF;
+      v_seen_addons := array_append(v_seen_addons, v_code);
+
       SELECT a.* INTO v_addon
         FROM public.addons a
         JOIN public.addon_rules r ON r.addon_id = a.id
@@ -123,12 +136,13 @@ BEGIN
   v_delivery_fee_paise := CASE WHEN v_subtotal_paise >= 120000 THEN 0 ELSE 7900 END;
   v_total_paise := v_subtotal_paise + v_delivery_fee_paise;
 
-  -- Atomically reserve stock for every product inside the hamper (prevents last-item race!)
+  -- Atomically reserve stock for every product inside the hamper (ordered to avoid deadlocks)
   FOR v_prod IN
     SELECT hp.product_id, i.id AS inv_id
     FROM public.hamper_products hp
     JOIN public.inventory i ON i.product_id = hp.product_id
     WHERE hp.hamper_id = v_hamper.id
+    ORDER BY hp.product_id
   LOOP
     UPDATE public.inventory
       SET reserved_qty = reserved_qty + p_quantity,
@@ -196,7 +210,7 @@ CREATE OR REPLACE FUNCTION public.submit_payment_proof(
   p_utr TEXT,
   p_screenshot_upload_id UUID DEFAULT NULL
 ) RETURNS JSONB
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions AS $$
 DECLARE
   v_uid UUID := auth.uid();
   v_order RECORD;
@@ -204,6 +218,9 @@ DECLARE
   v_utr_hash TEXT;
 BEGIN
   IF v_uid IS NULL THEN RAISE EXCEPTION 'Authentication required'; END IF;
+  IF NULLIF(trim(COALESCE(p_idempotency_key, '')), '') IS NULL THEN
+    RAISE EXCEPTION 'Idempotency key is required';
+  END IF;
   IF NOT public.check_rate_limit('pay:' || v_uid::text, 10, 600) THEN
     RAISE EXCEPTION 'Too many payment attempts. Please wait a few minutes.';
   END IF;
@@ -211,10 +228,30 @@ BEGIN
     RAISE EXCEPTION 'Enter a valid UPI Transaction ID (8-22 letters/digits)';
   END IF;
 
-  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id AND user_id = v_uid;
+  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id AND user_id = v_uid FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Order not found'; END IF;
+
+  -- Idempotency: return cleanly on duplicate submission without mutating order/history again
+  IF EXISTS (
+    SELECT 1 FROM public.payments
+    WHERE idempotency_key = p_idempotency_key AND order_id = v_order.id
+  ) THEN
+    RETURN jsonb_build_object(
+      'orderId', v_order.id,
+      'status', v_order.status,
+      'label', CASE WHEN v_order.status = 'VERIFICATION_PENDING' THEN 'Placed, payment verification pending' ELSE v_order.status::text END
+    );
+  END IF;
+
   IF v_order.status NOT IN ('PENDING_PAYMENT', 'PAYMENT_REJECTED') THEN
     RAISE EXCEPTION 'Payment cannot be submitted for status %', v_order.status;
+  END IF;
+
+  IF p_screenshot_upload_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.uploads
+    WHERE id = p_screenshot_upload_id AND owner_id = v_uid AND deleted_at IS NULL
+  ) THEN
+    RAISE EXCEPTION 'Invalid screenshot upload reference';
   END IF;
 
   v_utr_hash := encode(digest(v_clean_utr, 'sha256'), 'hex');
@@ -228,7 +265,7 @@ BEGIN
   ) VALUES (
     v_order.id, p_idempotency_key, v_order.total_paise, 'STATIC_UPI_QR',
     v_utr_hash, right(v_clean_utr, 4), p_screenshot_upload_id, 'PENDING'
-  ) ON CONFLICT (idempotency_key) DO NOTHING;
+  );
 
   UPDATE public.orders SET status = 'VERIFICATION_PENDING', updated_at = NOW() WHERE id = v_order.id;
   INSERT INTO public.order_status_history (order_id, from_status, to_status, actor_id, note)
@@ -254,7 +291,7 @@ DECLARE
   v_mv RECORD;
 BEGIN
   IF v_uid IS NULL THEN RAISE EXCEPTION 'Authentication required'; END IF;
-  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id AND (user_id = v_uid OR public.is_admin());
+  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id AND (user_id = v_uid OR public.is_admin()) FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Order not found'; END IF;
   IF v_order.status NOT IN ('PENDING_PAYMENT', 'VERIFICATION_PENDING', 'PAYMENT_REJECTED', 'PAYMENT_VERIFIED') THEN
     RAISE EXCEPTION 'Orders cannot be cancelled once crafting has begun';
@@ -303,7 +340,7 @@ BEGIN
     RAISE EXCEPTION 'You must confirm the credit directly inside your bank account';
   END IF;
 
-  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id;
+  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND OR v_order.status <> 'VERIFICATION_PENDING' THEN
     RAISE EXCEPTION 'Order is not awaiting payment verification';
   END IF;
@@ -327,3 +364,87 @@ BEGIN
   END IF;
 END;
 $$;
+
+-- Staff/Admin fulfilment state machine (enforces strict allowed transitions)
+CREATE OR REPLACE FUNCTION public.admin_update_order_status(
+  p_order_id UUID,
+  p_next_status public.order_status,
+  p_note TEXT DEFAULT ''
+) RETURNS VOID
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_uid UUID := auth.uid();
+  v_role public.user_role := public.current_user_role();
+  v_order RECORD;
+  v_mv RECORD;
+  v_allowed BOOLEAN := false;
+BEGIN
+  IF NOT public.is_staff_or_admin() THEN
+    RAISE EXCEPTION 'Staff or admin permission required';
+  END IF;
+
+  SELECT * INTO v_order FROM public.orders WHERE id = p_order_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Order not found';
+  END IF;
+
+  v_allowed := (v_order.status = 'PAYMENT_VERIFIED' AND p_next_status = 'BEING_CRAFTED')
+            OR (v_order.status = 'BEING_CRAFTED'    AND p_next_status = 'PACKED')
+            OR (v_order.status = 'PACKED'           AND p_next_status = 'SHIPPED')
+            OR (v_order.status = 'SHIPPED'          AND p_next_status = 'DELIVERED');
+
+  IF NOT v_allowed THEN
+    RAISE EXCEPTION 'Transition from % to % is not allowed', v_order.status, p_next_status;
+  END IF;
+
+  -- Deduct reserved stock permanently once crafting starts (cancellation is blocked from here)
+  IF v_order.status = 'PAYMENT_VERIFIED' AND p_next_status = 'BEING_CRAFTED' THEN
+    FOR v_mv IN
+      SELECT inventory_id, ABS(delta) AS qty
+      FROM public.stock_movements
+      WHERE order_id = v_order.id AND type = 'RESERVE'
+    LOOP
+      UPDATE public.inventory
+        SET on_hand_qty = GREATEST(0, on_hand_qty - v_mv.qty),
+            reserved_qty = GREATEST(0, reserved_qty - v_mv.qty),
+            version = version + 1,
+            updated_at = NOW()
+        WHERE id = v_mv.inventory_id;
+      INSERT INTO public.stock_movements (inventory_id, order_id, actor_id, type, delta, reason)
+      VALUES (v_mv.inventory_id, v_order.id, v_uid, 'FULFIL', -v_mv.qty, 'Fulfilled for crafting ' || v_order.order_number);
+    END LOOP;
+  END IF;
+
+  UPDATE public.orders
+    SET status = p_next_status,
+        delivered_at = CASE WHEN p_next_status = 'DELIVERED' THEN NOW() ELSE delivered_at END,
+        updated_at = NOW()
+    WHERE id = v_order.id;
+
+  INSERT INTO public.order_status_history (order_id, from_status, to_status, actor_id, note)
+  VALUES (v_order.id, v_order.status, p_next_status, v_uid, COALESCE(NULLIF(left(trim(p_note), 280), ''), 'Status updated to ' || p_next_status::text));
+
+  INSERT INTO public.audit_logs (actor_id, actor_role, action, resource_type, resource_id, metadata_redacted)
+  VALUES (v_uid, v_role::text, 'order.status_updated', 'order', v_order.id::text, jsonb_build_object('from', v_order.status, 'to', p_next_status));
+END;
+$$;
+
+-- ============================================================================
+-- Least-privilege EXECUTE grants on SECURITY DEFINER functions
+-- ============================================================================
+REVOKE ALL ON FUNCTION public.check_rate_limit(TEXT, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
+
+REVOKE ALL ON FUNCTION public.create_order_atomic(TEXT, UUID, INTEGER, JSONB, public.addon_code[], JSONB, DATE, BOOLEAN) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.create_order_atomic(TEXT, UUID, INTEGER, JSONB, public.addon_code[], JSONB, DATE, BOOLEAN) TO authenticated;
+
+REVOKE ALL ON FUNCTION public.submit_payment_proof(UUID, TEXT, TEXT, UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.submit_payment_proof(UUID, TEXT, TEXT, UUID) TO authenticated;
+
+REVOKE ALL ON FUNCTION public.cancel_order_atomic(UUID, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.cancel_order_atomic(UUID, TEXT) TO authenticated;
+
+REVOKE ALL ON FUNCTION public.admin_review_payment(UUID, BOOLEAN, BOOLEAN, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_review_payment(UUID, BOOLEAN, BOOLEAN, TEXT) TO authenticated;
+
+REVOKE ALL ON FUNCTION public.admin_update_order_status(UUID, public.order_status, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.admin_update_order_status(UUID, public.order_status, TEXT) TO authenticated;

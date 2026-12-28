@@ -70,6 +70,11 @@ RETURNS public.user_role LANGUAGE sql STABLE SECURITY DEFINER SET search_path = 
   SELECT role FROM public.profiles WHERE id = auth.uid() AND status = 'ACTIVE';
 $$;
 
+CREATE OR REPLACE FUNCTION public.current_user_status()
+RETURNS public.user_status LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT status FROM public.profiles WHERE id = auth.uid();
+$$;
+
 CREATE OR REPLACE FUNCTION public.is_admin()
 RETURNS BOOLEAN LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
   SELECT COALESCE(public.current_user_role() = 'ADMIN', false);
@@ -83,6 +88,10 @@ $$;
 -- Automatically create a CUSTOMER profile when a user signs up via Supabase Auth
 CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
 RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  v_adult_confirmed BOOLEAN := LOWER(COALESCE(NEW.raw_user_meta_data->>'adultConfirmed', '')) IN ('true', 't', '1');
+  v_account_notice BOOLEAN := LOWER(COALESCE(NEW.raw_user_meta_data->>'accountNoticeAccepted', '')) IN ('true', 't', '1');
+  v_marketing BOOLEAN := LOWER(COALESCE(NEW.raw_user_meta_data->>'marketingConsent', '')) IN ('true', 't', '1');
 BEGIN
   INSERT INTO public.profiles (id, name, email, phone, role, is_adult_confirmed)
   VALUES (
@@ -91,16 +100,16 @@ BEGIN
     LOWER(NEW.email),
     COALESCE(NEW.raw_user_meta_data->>'phone', ''),
     'CUSTOMER', -- Never allow role escalation from client signup metadata
-    COALESCE((NEW.raw_user_meta_data->>'adultConfirmed')::boolean, false)
+    v_adult_confirmed
   )
   ON CONFLICT (id) DO NOTHING;
 
   -- Record initial DPDP consents if supplied at signup
-  IF COALESCE((NEW.raw_user_meta_data->>'adultConfirmed')::boolean, false) THEN
+  IF v_adult_confirmed THEN
     INSERT INTO public.consents (user_id, notice_version, purpose, granted)
     VALUES (NEW.id, '2026-12-27-v1', 'AGE_18_CONFIRMATION', true);
   END IF;
-  IF COALESCE((NEW.raw_user_meta_data->>'accountNoticeAccepted')::boolean, false) THEN
+  IF v_account_notice THEN
     INSERT INTO public.consents (user_id, notice_version, purpose, granted)
     VALUES (NEW.id, '2026-12-27-v1', 'ACCOUNT_DELIVERY', true);
   END IF;
@@ -109,8 +118,8 @@ BEGIN
     NEW.id,
     '2026-12-27-v1',
     'MARKETING',
-    COALESCE((NEW.raw_user_meta_data->>'marketingConsent')::boolean, false),
-    CASE WHEN COALESCE((NEW.raw_user_meta_data->>'marketingConsent')::boolean, false) THEN NULL ELSE NOW() END
+    v_marketing,
+    CASE WHEN v_marketing THEN NULL ELSE NOW() END
   );
 
   RETURN NEW;
@@ -477,8 +486,13 @@ CREATE POLICY "catalog_addon_rules_admin" ON public.addon_rules FOR ALL USING (p
 
 -- Profiles (users read/update own name/phone; cannot change role or status)
 CREATE POLICY "profiles_select_own_or_admin" ON public.profiles FOR SELECT USING (auth.uid() = id OR public.is_admin());
-CREATE POLICY "profiles_update_own" ON public.profiles FOR UPDATE USING (auth.uid() = id)
-  WITH CHECK (auth.uid() = id AND role = (SELECT role FROM public.profiles WHERE id = auth.uid()) AND status = (SELECT status FROM public.profiles WHERE id = auth.uid()));
+CREATE POLICY "profiles_update_own" ON public.profiles FOR UPDATE
+  USING (auth.uid() = id AND public.current_user_status() = 'ACTIVE')
+  WITH CHECK (
+    auth.uid() = id
+    AND role = public.current_user_role()
+    AND status = public.current_user_status()
+  );
 CREATE POLICY "profiles_admin_manage" ON public.profiles FOR UPDATE USING (public.is_admin()) WITH CHECK (public.is_admin());
 
 -- Addresses, Cart, Wishlist (strict owner isolation)
