@@ -1,35 +1,18 @@
-# Zevora Security & Deployment Guide
+# Zevora Security Guide (Simplified Netlify + Supabase Stack)
 
-## OWASP Top 10:2025 Alignment Matrix
+Even with a simple 2-service stack (**Netlify + Supabase**), Zevora keeps strong, production-grade security controls:
 
-| Category | Implemented Control |
+| Control | How It Is Enforced |
 |---|---|
-| **A01 Broken Access Control** | Deny-by-default global `SessionAuthGuard`, per-endpoint role checks (`CUSTOMER`/`STAFF`/`ADMIN`), strict `ownerId`/`userId` checks (returning generic `404` on foreign IDs), `STAFF` least-privilege order projection (price-free packing slips). |
-| **A02 Security Misconfiguration** | `helmet` (HSTS in prod, strict CSP `default-src 'none'`, referrer policy), exact `CORS_ORIGINS` allowlist, OpenAPI disabled in prod (`ENABLE_OPENAPI=false`), env fails closed if prod flags are insecure (`env.config.ts`). |
-| **A03 Supply Chain Failures** | Committed lockfile, pinned exact versions in `apps/api/package.json`, no SVG parser / bypassed vulnerable multipart parser (`multer@1.x` avoided by raw binary streaming capped at 5 MB). Run `npm audit` and secret scanning in CI. |
-| **A04 Cryptographic Failures** | TLS 1.3 in transit (prod edge), encryption at rest (India region DB/S3), AES-256-GCM field-level encryption with versioned key prefix for phones, addresses, UTRs & TOTP secrets, HMAC-SHA256 blind indexes, keys kept outside DB. |
-| **A05 Injection** | Parameterised Prisma queries only, strict Zod `.strict()` schemas (rejects unknown fields), React output escaping, CSP, image re-encoding via `sharp`. |
-| **A06 Insecure Design** | Written threat model (see architecture plan), static QR never auto-verifies, global unique `utr_hash`, fresh TOTP required to swap QR, server-side integer paise pricing, atomic conditional stock reservation. |
-| **A07 Authentication Failures** | Argon2id (64 MiB), min 10-char password + breached/common check, `HttpOnly`/`Secure`/`SameSite=Lax` sessions, per-session CSRF token, session ID rotation on login, idle & absolute TTLs, revoke-all on password reset/block, Redis IP+account rate limiting + progressive delay, mandatory TOTP 2FA + single-use recovery codes for `ADMIN`/`STAFF`, one-time CLI admin bootstrap (`create-admin.ts`). |
-| **A08 Integrity Failures** | Versioned SQL migrations + DB `CHECK` constraints, append-only DB triggers on `audit_logs` & `stock_movements`, `Idempotency-Key` on orders & payments. |
-| **A09 Logging & Alerting** | Structured JSON security logger (`common/logger.ts`) redacts passwords, tokens, TOTP codes, full phones, addresses, UTRs & cookies; `audit_logs` append-only table retained `>= 365 days`. |
-| **A10 Exceptional Conditions** | Fail-closed ClamAV/Redis/env validation, DB `Serializable` transactions with rollback, generic client error envelope with `requestId` (zero stack leaks in prod). |
+| **Row Level Security (RLS)** | Enabled on **every** public table (`20261228000000_init_zevora.sql`). Customers can read/edit only their own rows (`auth.uid() = user_id`). Public sees active catalog only. |
+| **Admin & Staff Protection** | `profiles.role` cannot be escalated by users on signup or profile update. Admin actions verify `public.is_admin()` server-side inside SQL RPCs & RLS. Supabase Auth supports mandatory TOTP MFA on `/admin/2fa`. |
+| **Server-Side Pricing & Stock Safety** | `create_order_atomic` calculates all integer paise totals directly from DB rows (ignoring browser prices), enforces add-on rules, checks `idempotency_key`, and reserves stock atomically (`reserved_qty <= on_hand_qty`). |
+| **Payment Safety** | Static UPI QR orders stay `VERIFICATION_PENDING` until an admin confirms the bank credit (`p_bank_checked = true`). Global unique `utr_hash` blocks reused UTRs. If Razorpay is added later, verify HMAC signatures strictly inside a server Edge Function with `RAZORPAY_KEY_SECRET` kept in Supabase Secrets. |
+| **Private File Uploads** | Private `zevora-uploads` bucket (`public = false`), 5 MB max, `image/jpeg`, `image/png`, `image/webp` only (no SVG), owner-folder RLS (`<uid>/...`), plus `validate-upload` Edge Function magic-byte inspection. |
+| **Rate Limiting (No Redis)** | PostgreSQL `rate_limits` table + `check_rate_limit()` RPC caps order, payment, upload, and DPDP data-export bursts. |
+| **Append-Only Audit & Stock Logs** | DB triggers prevent any `UPDATE` or `DELETE` on `audit_logs` and `stock_movements`. |
+| **Private Keys Stay Server-Side** | Only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` exist in Netlify. `SUPABASE_SERVICE_ROLE_KEY` never leaves Supabase Edge Functions. |
+| **Frontend Security Headers** | Enforced via [netlify.toml](./netlify.toml) (`HSTS`, `CSP`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`). |
+| **DPDP Privacy** | 18+ confirmation + plain-language notice + separate optional unticked marketing consent at signup; `/privacy-settings` export, correction, 1-click withdrawal, complaints & anonymised deletion via Edge Functions. |
 
----
-
-## Daily Encrypted Backups & Tested Restore Procedure
-1. **Schedule (daily, India region, separate account/bucket):**
-   ```bash
-   pg_dump "$MIGRATION_DATABASE_URL" -Fc | age -r "$BACKUP_PUBLIC_KEY" > "backups/zevora-$(date -u +%F).dump.age"
-   ```
-2. **Upload** encrypted `.dump.age` to a separate off-host India-region backup bucket with Object Lock / versioning (`35-day` retention per `retention.config.ts`).
-3. **Monthly restore drill:** Decrypt to an isolated staging database (`age -d -i "$KEY" ... | pg_restore -d staging_zevora`), verify row counts & run smoke checks, then securely wipe staging.
-
----
-
-## Production Hosting Checklist (India Region)
-- Pin compute, PostgreSQL, Redis, S3 bucket, backups, and log sinks to an **Indian region** (e.g., Mumbai `ap-south-1` / Hyderabad `ap-south-2`).
-- Place PostgreSQL & Redis inside a **private subnet** with **no public IP / no internet exposure**.
-- Run migrations with `zevora_migrator`, then apply `apps/api/prisma/sql/create_app_role.sql` and run the API strictly as `zevora_app`.
-- Put a TLS 1.3 reverse proxy (ALB / Nginx / Caddy) in front with `COOKIE_SECURE=true`, `NODE_ENV=production`, `ENABLE_OPENAPI=false`, and `CLAMAV_ENABLED=true`.
-- Enable GitHub/CI checks: `npm ci`, `npm audit --omit=dev`, secret scanning (e.g. Gitleaks), and static analysis (e.g. Semgrep).
+See [INCIDENT_RESPONSE.md](./INCIDENT_RESPONSE.md) for CERT-In (6h) and DPDP Board (72h) breach reporting steps.

@@ -10,10 +10,8 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
+  build-and-audit:
     runs-on: ubuntu-latest
-    env:
-      DATABASE_URL: "postgresql://dummy:dummy@127.0.0.1:5432/zevora?schema=public"
 
     steps:
       - uses: actions/checkout@v4
@@ -29,19 +27,8 @@ jobs:
       - name: Build shared package
         run: npm run build:shared
 
-      - name: Validate & generate Prisma client
-        run: |
-          npm run prisma:validate
-          npm run prisma:generate
-
-      - name: Build API
-        run: npm run build:api
-
-      - name: Build Web frontend
+      - name: Build Zevora web app
         run: npm run build:web
 
-      - name: Run API security & business-rule unit tests
-        run: npm test --workspace=@zevora/api
-
-      - name: Production dependency audit (informational until major upgrades complete)
+      - name: Production dependency audit
         run: npm audit --omit=dev --audit-level=high || true
