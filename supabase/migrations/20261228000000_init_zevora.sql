@@ -35,7 +35,7 @@ DO $$ BEGIN CREATE TYPE "feedback_stage" AS ENUM ('CONFIRMATION', 'DELIVERED'); 
 -- Helper functions for RLS (SECURITY DEFINER prevents recursion)
 -- ============================================================================
 CREATE OR REPLACE FUNCTION public.updated_at_trigger()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN
   NEW.updated_at = NOW();
   RETURN NEW;
@@ -43,7 +43,7 @@ END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.prevent_mutation()
-RETURNS TRIGGER LANGUAGE plpgsql AS $$
+RETURNS TRIGGER LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN
   RAISE EXCEPTION 'Table % is append-only; % is not permitted.', TG_TABLE_NAME, TG_OP;
 END;
@@ -130,6 +130,8 @@ DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_auth_user();
+
+REVOKE ALL ON FUNCTION public.handle_new_auth_user() FROM PUBLIC, anon, authenticated;
 
 -- ============================================================================
 -- Addresses

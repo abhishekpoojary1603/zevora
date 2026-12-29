@@ -2,7 +2,13 @@
 // Replaces ClamAV + AWS S3 pipeline with strict magic-byte check, 5 MB limit,
 // no SVG, random UUID storage key inside private `zevora-uploads` bucket,
 // and Postgres rate limiting (no Redis!).
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const corsHeaders = {
+  'Access-Control-Allow-Origin': Deno.env.get('ALLOWED_ORIGIN') ?? '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const ALLOWED_PURPOSES = new Set(['RESIN_ART', 'PAYMENT_SCREENSHOT', 'FEEDBACK_PHOTO', 'QR_CONFIG']);
@@ -22,9 +28,10 @@ function detectMime(bytes: Uint8Array): 'image/jpeg' | 'image/png' | 'image/webp
 }
 
 Deno.serve(async (req) => {
-  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405, headers: corsHeaders });
   const authHeader = req.headers.get('Authorization');
-  if (!authHeader) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!authHeader) return Response.json({ error: 'Unauthorized' }, { status: 401, headers: corsHeaders });
 
   const url = Deno.env.get('SUPABASE_URL')!;
   const anon = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -32,7 +39,7 @@ Deno.serve(async (req) => {
 
   const userClient = createClient(url, anon, { global: { headers: { Authorization: authHeader } } });
   const { data: { user } } = await userClient.auth.getUser();
-  if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401, headers: corsHeaders });
 
   const adminClient = createClient(url, serviceKey);
   const { data: allowed } = await adminClient.rpc('check_rate_limit', {
@@ -40,25 +47,25 @@ Deno.serve(async (req) => {
     p_max_hits: 20,
     p_window_seconds: 600,
   });
-  if (!allowed) return Response.json({ error: 'Too many uploads. Try later.' }, { status: 429 });
+  if (!allowed) return Response.json({ error: 'Too many uploads. Try later.' }, { status: 429, headers: corsHeaders });
 
   const purpose = (new URL(req.url).searchParams.get('purpose') || '').toUpperCase();
   if (!ALLOWED_PURPOSES.has(purpose)) {
-    return Response.json({ error: 'Invalid upload purpose' }, { status: 400 });
+    return Response.json({ error: 'Invalid upload purpose' }, { status: 400, headers: corsHeaders });
   }
   if (purpose === 'QR_CONFIG') {
     const { data: prof } = await adminClient.from('profiles').select('role').eq('id', user.id).single();
-    if (prof?.role !== 'ADMIN') return Response.json({ error: 'Admin required' }, { status: 403 });
+    if (prof?.role !== 'ADMIN') return Response.json({ error: 'Admin required' }, { status: 403, headers: corsHeaders });
   }
 
   const raw = new Uint8Array(await req.arrayBuffer());
   if (raw.length === 0 || raw.length > MAX_BYTES) {
-    return Response.json({ error: 'File must be between 1 byte and 5 MB' }, { status: 400 });
+    return Response.json({ error: 'File must be between 1 byte and 5 MB' }, { status: 400, headers: corsHeaders });
   }
 
   const mime = detectMime(raw);
   if (!mime) {
-    return Response.json({ error: 'Only genuine JPEG, PNG, or WebP images allowed (no SVG)' }, { status: 400 });
+    return Response.json({ error: 'Only genuine JPEG, PNG, or WebP images allowed (no SVG)' }, { status: 400, headers: corsHeaders });
   }
 
   const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
@@ -67,14 +74,14 @@ Deno.serve(async (req) => {
   const { error: upErr } = await adminClient.storage
     .from('zevora-uploads')
     .upload(storagePath, raw, { contentType: mime, upsert: false });
-  if (upErr) return Response.json({ error: 'Storage upload failed' }, { status: 500 });
+  if (upErr) return Response.json({ error: 'Storage upload failed' }, { status: 500, headers: corsHeaders });
 
   const { data: record, error: dbErr } = await adminClient
     .from('uploads')
     .insert({ owner_id: user.id, purpose, storage_path: storagePath, mime_type: mime, size_bytes: raw.length })
     .select('id, purpose, mime_type, size_bytes, storage_path')
     .single();
-  if (dbErr) return Response.json({ error: 'Database error' }, { status: 500 });
+  if (dbErr) return Response.json({ error: 'Database error' }, { status: 500, headers: corsHeaders });
 
-  return Response.json(record, { status: 201 });
+  return Response.json(record, { status: 201, headers: corsHeaders });
 });

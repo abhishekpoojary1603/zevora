@@ -433,6 +433,7 @@ $$;
 -- Least-privilege EXECUTE grants on SECURITY DEFINER functions
 -- ============================================================================
 REVOKE ALL ON FUNCTION public.check_rate_limit(TEXT, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.check_rate_limit(TEXT, INTEGER, INTEGER) TO service_role;
 
 REVOKE ALL ON FUNCTION public.create_order_atomic(TEXT, UUID, INTEGER, JSONB, public.addon_code[], JSONB, DATE, BOOLEAN) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.create_order_atomic(TEXT, UUID, INTEGER, JSONB, public.addon_code[], JSONB, DATE, BOOLEAN) TO authenticated;
