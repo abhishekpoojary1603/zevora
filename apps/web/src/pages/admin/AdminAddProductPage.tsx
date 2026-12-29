@@ -66,6 +66,11 @@ export default function AdminAddProductPage() {
         variant: 'success',
       });
       navigate('/admin/products');
+    } catch (err) {
+      pushToast({
+        title: err instanceof Error ? err.message : 'Could not add product',
+        variant: 'error',
+      });
     } finally {
       setSaving(false);
     }

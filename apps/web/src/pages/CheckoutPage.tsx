@@ -9,7 +9,6 @@ import { EmptyState } from '../components/ui';
 import { useAuthStore } from '../store/useAuthStore';
 import { useCartStore } from '../store/useCartStore';
 import { calculateDeliveryFee } from '../services/orderService';
-import { writeStorage } from '../services/storage';
 import { formatINR } from '../utils/currency';
 import { getTodayISO, getTomorrowISO } from '../utils/dates';
 import type { DeliveryDetails } from '../types';
@@ -120,10 +119,13 @@ export default function CheckoutPage() {
 
   const handleProceedToPayment = () => {
     if (!savedDetails) return;
-    writeStorage('checkout_draft', {
-      mode: isBuyNow ? 'buynow' : 'cart',
-      delivery: savedDetails,
-    });
+    window.sessionStorage.setItem(
+      'zevora_checkout_draft',
+      JSON.stringify({
+        mode: isBuyNow ? 'buynow' : 'cart',
+        delivery: savedDetails,
+      })
+    );
     navigate('/payment');
   };
 

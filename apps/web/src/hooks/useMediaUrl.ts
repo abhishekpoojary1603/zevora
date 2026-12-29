@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { getMediaObjectUrl } from '../services/mediaStore';
+import { getMediaObjectUrl, getSignedMediaUrl } from '../services/mediaStore';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function useMediaUrl(mediaId?: string): { url: string | null; loading: boolean } {
   const [url, setUrl] = useState<string | null>(null);
@@ -16,13 +18,17 @@ export function useMediaUrl(mediaId?: string): { url: string | null; loading: bo
     let objectUrl: string | null = null;
     setLoading(true);
 
-    getMediaObjectUrl(mediaId)
+    const resolver = UUID_RE.test(mediaId)
+      ? getSignedMediaUrl(mediaId)
+      : getMediaObjectUrl(mediaId);
+
+    resolver
       .then((res) => {
         if (cancelled) {
-          if (res) URL.revokeObjectURL(res);
+          if (res && !UUID_RE.test(mediaId)) URL.revokeObjectURL(res);
           return;
         }
-        objectUrl = res;
+        if (res && !UUID_RE.test(mediaId)) objectUrl = res;
         setUrl(res);
       })
       .catch(() => {

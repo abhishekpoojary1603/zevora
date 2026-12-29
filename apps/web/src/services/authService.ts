@@ -1,49 +1,149 @@
-import { SEED_USERS } from '../data/seed';
+import { requireSupabaseClient, supabase } from '../lib/supabase';
 import type { Address, User } from '../types';
-import { createId } from '../utils/ids';
-import { emitTopic, mockDelay, readStorage, removeStorage, writeStorage } from './storage';
+import { emitTopic } from './storage';
 
-const KEYS = {
-  users: 'users',
-  sessionUserId: 'session_user_id',
-  adminSession: 'admin_session_id',
-};
+interface ProfileRow {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: 'CUSTOMER' | 'STAFF' | 'ADMIN';
+  status: 'ACTIVE' | 'BLOCKED' | 'DELETED';
+  created_at: string;
+}
 
-function ensureUsersSeeded(): User[] {
-  const existing = readStorage<User[] | null>(KEYS.users, null);
-  if (existing && existing.length > 0) return existing;
-  writeStorage(KEYS.users, SEED_USERS);
-  return SEED_USERS;
+interface AddressRow {
+  id: string;
+  label: string;
+  recipient_name: string;
+  phone: string;
+  line1: string;
+  line2: string | null;
+  city: string;
+  state: string;
+  pin_code: string;
+  is_default: boolean;
+}
+
+function mapAddress(row: AddressRow): Address {
+  return {
+    id: row.id,
+    label: row.label,
+    recipientName: row.recipient_name,
+    phone: row.phone,
+    line1: row.line1,
+    line2: row.line2 ?? undefined,
+    city: row.city,
+    state: row.state,
+    pinCode: row.pin_code,
+    isDefault: row.is_default,
+  };
+}
+
+function mapUser(profile: ProfileRow, addresses: AddressRow[]): User {
+  return {
+    id: profile.id,
+    name: profile.name,
+    email: profile.email,
+    phone: profile.phone,
+    role: profile.role === 'ADMIN' || profile.role === 'STAFF' ? 'admin' : 'customer',
+    passwordHash: '', // Never exposed or stored client-side
+    addresses: addresses.map(mapAddress),
+    isBlocked: profile.status !== 'ACTIVE',
+    createdAt: profile.created_at,
+  };
+}
+
+async function fetchUserBundle(userId: string): Promise<{ user: User; dbRole: ProfileRow['role']; status: ProfileRow['status'] } | null> {
+  const sb = requireSupabaseClient();
+  const [profRes, addrRes] = await Promise.all([
+    sb
+      .from('profiles')
+      .select('id, name, email, phone, role, status, created_at')
+      .eq('id', userId)
+      .maybeSingle(),
+    sb
+      .from('addresses')
+      .select('id, label, recipient_name, phone, line1, line2, city, state, pin_code, is_default')
+      .eq('user_id', userId)
+      .order('is_default', { ascending: false }),
+  ]);
+
+  if (profRes.error || !profRes.data) return null;
+  const profile = profRes.data as ProfileRow;
+  const addresses = (addrRes.data ?? []) as AddressRow[];
+  return {
+    user: mapUser(profile, addresses),
+    dbRole: profile.role,
+    status: profile.status,
+  };
 }
 
 export function getPublicUser(user: User): User {
   return { ...user };
 }
 
-export async function getCurrentUser(): Promise<User | null> {
-  const users = ensureUsersSeeded();
-  const id = readStorage<string | null>(KEYS.sessionUserId, null);
-  if (!id) return mockDelay(null, 20);
-  const found = users.find((u) => u.id === id) ?? null;
-  if (found?.isBlocked) {
-    removeStorage(KEYS.sessionUserId);
-    return mockDelay(null, 20);
+export async function getMfaStatus(): Promise<{
+  hasVerifiedTotp: boolean;
+  requiresMfaSetup: boolean;
+  requiresMfaVerify: boolean;
+  factorId?: string;
+}> {
+  if (!supabase) return { hasVerifiedTotp: false, requiresMfaSetup: false, requiresMfaVerify: false };
+  const [{ data: aal }, { data: factors }] = await Promise.all([
+    supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+    supabase.auth.mfa.listFactors(),
+  ]);
+  const verified = (factors?.totp ?? []).filter((f) => f.status === 'verified');
+  if (verified.length === 0) {
+    return { hasVerifiedTotp: false, requiresMfaSetup: true, requiresMfaVerify: false };
   }
-  return mockDelay(found, 20);
+  return {
+    hasVerifiedTotp: true,
+    requiresMfaSetup: false,
+    requiresMfaVerify: aal?.currentLevel !== 'aal2',
+    factorId: verified[0].id,
+  };
+}
+
+export async function getCurrentUser(): Promise<User | null> {
+  if (!supabase) return null;
+  const { data: { user: authUser } } = await supabase.auth.getUser();
+  if (!authUser) return null;
+  const bundle = await fetchUserBundle(authUser.id);
+  if (!bundle || bundle.status !== 'ACTIVE') {
+    await supabase.auth.signOut();
+    return null;
+  }
+  return bundle.user;
 }
 
 export async function loginCustomer(email: string, password: string): Promise<User> {
-  const users = ensureUsersSeeded();
-  const cleanEmail = email.trim().toLowerCase();
-  const user = users.find((u) => u.email.toLowerCase() === cleanEmail);
-  if (!user) throw new Error('No account found with this email.');
-  if (user.passwordHash !== password) throw new Error('Incorrect password. Please try again.');
-  if (user.isBlocked) {
-    throw new Error('This account has been blocked by an administrator. Contact support.');
+  const sb = requireSupabaseClient();
+  const { data, error } = await sb.auth.signInWithPassword({
+    email: email.trim().toLowerCase(),
+    password,
+  });
+  if (error || !data.user) {
+    throw new Error('Invalid email or password.');
   }
-  writeStorage(KEYS.sessionUserId, user.id);
+  const bundle = await fetchUserBundle(data.user.id);
+  if (!bundle) {
+    await sb.auth.signOut();
+    throw new Error('Profile record could not be loaded. Please try again.');
+  }
+  if (bundle.status !== 'ACTIVE') {
+    await sb.auth.signOut();
+    throw new Error(
+      bundle.status === 'BLOCKED'
+        ? 'This account has been blocked by an administrator. Contact support.'
+        : 'This account has been deleted.'
+    );
+  }
   emitTopic('auth');
-  return mockDelay(user, 180);
+  emitTopic('cart');
+  emitTopic('wishlist');
+  return bundle.user;
 }
 
 export async function signupCustomer(input: {
@@ -51,109 +151,143 @@ export async function signupCustomer(input: {
   email: string;
   phone: string;
   password: string;
-}): Promise<User> {
-  const users = ensureUsersSeeded();
-  const cleanEmail = input.email.trim().toLowerCase();
-  if (users.some((u) => u.email.toLowerCase() === cleanEmail)) {
-    throw new Error('An account with this email already exists.');
+  adultConfirmed?: boolean;
+  accountNoticeAccepted?: boolean;
+  marketingConsent?: boolean;
+}): Promise<{ user: User | null; needsEmailConfirmation: boolean }> {
+  const sb = requireSupabaseClient();
+  const { data, error } = await sb.auth.signUp({
+    email: input.email.trim().toLowerCase(),
+    password: input.password,
+    options: {
+      emailRedirectTo: `${window.location.origin}/verify-email`,
+      data: {
+        name: input.name.trim(),
+        phone: input.phone.trim(),
+        adultConfirmed: Boolean(input.adultConfirmed ?? true),
+        accountNoticeAccepted: Boolean(input.accountNoticeAccepted ?? true),
+        marketingConsent: Boolean(input.marketingConsent ?? false),
+      },
+    },
+  });
+  if (error) throw new Error(error.message);
+  if (!data.session || !data.user) {
+    return { user: null, needsEmailConfirmation: true };
   }
-  const newUser: User = {
-    id: createId('usr'),
-    name: input.name.trim(),
-    email: cleanEmail,
-    phone: input.phone.trim(),
-    role: 'customer',
-    passwordHash: input.password,
-    addresses: [],
-    isBlocked: false,
-    createdAt: new Date().toISOString(),
-  };
-  writeStorage(KEYS.users, [...users, newUser]);
-  writeStorage(KEYS.sessionUserId, newUser.id);
+  const bundle = await fetchUserBundle(data.user.id);
   emitTopic('auth');
-  emitTopic('users');
-  return mockDelay(newUser, 200);
+  return { user: bundle?.user ?? null, needsEmailConfirmation: false };
 }
 
 export async function logoutCustomer(): Promise<void> {
-  removeStorage(KEYS.sessionUserId);
+  if (supabase) {
+    await supabase.auth.signOut();
+  }
   emitTopic('auth');
-  await mockDelay(null, 50);
+  emitTopic('cart');
+  emitTopic('wishlist');
 }
 
 export async function updateProfile(
   userId: string,
   patch: Pick<User, 'name' | 'phone'>
 ): Promise<User> {
-  const users = ensureUsersSeeded();
-  const idx = users.findIndex((u) => u.id === userId);
-  if (idx === -1) throw new Error('User not found.');
-  users[idx] = { ...users[idx], name: patch.name.trim(), phone: patch.phone.trim() };
-  writeStorage(KEYS.users, users);
+  const sb = requireSupabaseClient();
+  const { error } = await sb
+    .from('profiles')
+    .update({
+      name: patch.name.trim(),
+      phone: patch.phone.trim(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', userId);
+  if (error) throw new Error(error.message);
+  const bundle = await fetchUserBundle(userId);
+  if (!bundle) throw new Error('Unable to reload updated profile.');
   emitTopic('auth');
-  emitTopic('users');
-  return mockDelay(users[idx], 100);
+  return bundle.user;
 }
 
 export async function saveAddress(
   userId: string,
   address: Omit<Address, 'id'> & { id?: string }
 ): Promise<User> {
-  const users = ensureUsersSeeded();
-  const idx = users.findIndex((u) => u.id === userId);
-  if (idx === -1) throw new Error('User not found.');
-  const user = users[idx];
-  const addrId = address.id ?? createId('addr');
-  const nextAddress: Address = { ...address, id: addrId };
-
-  let nextAddresses = user.addresses.some((a) => a.id === addrId)
-    ? user.addresses.map((a) => (a.id === addrId ? nextAddress : a))
-    : [...user.addresses, nextAddress];
-
-  if (nextAddress.isDefault || nextAddresses.length === 1) {
-    nextAddresses = nextAddresses.map((a) => ({ ...a, isDefault: a.id === addrId }));
+  const sb = requireSupabaseClient();
+  if (address.isDefault) {
+    await sb.from('addresses').update({ is_default: false }).eq('user_id', userId);
   }
 
-  users[idx] = { ...user, addresses: nextAddresses };
-  writeStorage(KEYS.users, users);
+  const rowPayload = {
+    user_id: userId,
+    label: address.label.trim() || 'Home',
+    recipient_name: address.recipientName.trim(),
+    phone: address.phone.trim(),
+    line1: address.line1.trim(),
+    line2: address.line2?.trim() || null,
+    city: address.city.trim(),
+    state: address.state.trim(),
+    pin_code: address.pinCode.trim(),
+    is_default: Boolean(address.isDefault),
+  };
+
+  if (address.id && !address.id.startsWith('addr_')) {
+    const { error } = await sb.from('addresses').update(rowPayload).eq('id', address.id).eq('user_id', userId);
+    if (error) throw new Error(error.message);
+  } else {
+    const { error } = await sb.from('addresses').insert(rowPayload);
+    if (error) throw new Error(error.message);
+  }
+
+  const bundle = await fetchUserBundle(userId);
+  if (!bundle) throw new Error('Unable to reload addresses.');
   emitTopic('auth');
-  emitTopic('users');
-  return mockDelay(users[idx], 100);
+  return bundle.user;
 }
 
 export async function deleteAddress(userId: string, addressId: string): Promise<User> {
-  const users = ensureUsersSeeded();
-  const idx = users.findIndex((u) => u.id === userId);
-  if (idx === -1) throw new Error('User not found.');
-  const nextAddresses = users[idx].addresses.filter((a) => a.id !== addressId);
-  users[idx] = { ...users[idx], addresses: nextAddresses };
-  writeStorage(KEYS.users, users);
+  const sb = requireSupabaseClient();
+  const { error } = await sb.from('addresses').delete().eq('id', addressId).eq('user_id', userId);
+  if (error) throw new Error(error.message);
+  const bundle = await fetchUserBundle(userId);
+  if (!bundle) throw new Error('Unable to reload addresses.');
   emitTopic('auth');
-  return mockDelay(users[idx], 80);
+  return bundle.user;
 }
 
 export async function loginAdmin(email: string, password: string): Promise<User> {
-  const users = ensureUsersSeeded();
-  const admin = users.find(
-    (u) => u.role === 'admin' && u.email.toLowerCase() === email.trim().toLowerCase()
-  );
-  if (!admin || admin.passwordHash !== password) {
-    throw new Error('Invalid admin credentials. (Demo: admin@zevora.example / admin123)');
+  const sb = requireSupabaseClient();
+  const { data, error } = await sb.auth.signInWithPassword({
+    email: email.trim().toLowerCase(),
+    password,
+  });
+  if (error || !data.user) {
+    throw new Error('Invalid email or password.');
   }
-  writeStorage(KEYS.adminSession, admin.id);
+  const bundle = await fetchUserBundle(data.user.id);
+  if (!bundle || bundle.status !== 'ACTIVE' || (bundle.dbRole !== 'ADMIN' && bundle.dbRole !== 'STAFF')) {
+    await sb.auth.signOut();
+    throw new Error('This account does not have admin or staff access.');
+  }
   emitTopic('admin-auth');
-  return mockDelay(admin, 150);
+  emitTopic('auth');
+  return bundle.user;
 }
 
 export async function getCurrentAdmin(): Promise<User | null> {
-  const users = ensureUsersSeeded();
-  const adminId = readStorage<string | null>(KEYS.adminSession, null);
-  if (!adminId) return mockDelay(null, 20);
-  return mockDelay(users.find((u) => u.id === adminId && u.role === 'admin') ?? null, 20);
+  if (!supabase) return null;
+  const { data: { user: authUser } } = await supabase.auth.getUser();
+  if (!authUser) return null;
+  const bundle = await fetchUserBundle(authUser.id);
+  if (!bundle || bundle.status !== 'ACTIVE' || (bundle.dbRole !== 'ADMIN' && bundle.dbRole !== 'STAFF')) {
+    return null;
+  }
+  return bundle.user;
 }
 
 export async function logoutAdmin(): Promise<void> {
-  removeStorage(KEYS.adminSession);
+  if (supabase) {
+    await supabase.auth.signOut();
+  }
   emitTopic('admin-auth');
-  await mockDelay(null, 40);
+  emitTopic('auth');
 }

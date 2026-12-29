@@ -1,19 +1,46 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { KeyRound, Mail } from 'lucide-react';
 import { CustomerLayout } from '../components/layout/CustomerLayout';
+import { supabase } from '../lib/supabase';
 import { apiRequest } from '../services/apiClient';
 import { useToastStore } from '../store/useToastStore';
 
 export default function ResetPasswordPage() {
   const [params] = useSearchParams();
-  const token = params.get('token') || '';
+  const code = params.get('code') || '';
+  const tokenHash = params.get('token_hash') || params.get('token') || '';
+  const urlType = params.get('type') || '';
   const pushToast = useToastStore((s) => s.push);
 
+  const [recoveryReady, setRecoveryReady] = useState(
+    Boolean(code || tokenHash || urlType === 'recovery' || window.location.hash.includes('type=recovery'))
+  );
   const [email, setEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [doneMessage, setDoneMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!supabase) return;
+    if (code) {
+      void supabase.auth.exchangeCodeForSession(code).then(({ error }) => {
+        if (!error) setRecoveryReady(true);
+      });
+    } else if (tokenHash && urlType === 'recovery') {
+      void supabase.auth.verifyOtp({ token_hash: tokenHash, type: 'recovery' }).then(({ error }) => {
+        if (!error) setRecoveryReady(true);
+      });
+    }
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setRecoveryReady(true);
+      }
+    });
+    return () => sub.subscription.unsubscribe();
+  }, [code, tokenHash, urlType]);
+
+  const token = recoveryReady ? 'recovery' : '';
 
   const handleRequestLink = async (e: React.FormEvent) => {
     e.preventDefault();

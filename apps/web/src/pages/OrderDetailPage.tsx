@@ -99,6 +99,12 @@ export default function OrderDetailPage() {
         description: 'Status reset to Payment verification pending.',
         variant: 'success',
       });
+    } catch (err) {
+      pushToast({
+        title: 'Could not resubmit proof',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'error',
+      });
     } finally {
       setResubmitting(false);
     }

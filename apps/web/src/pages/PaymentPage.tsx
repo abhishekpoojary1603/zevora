@@ -9,7 +9,6 @@ import { useCartStore } from '../store/useCartStore';
 import { useToastStore } from '../store/useToastStore';
 import { saveMediaFile } from '../services/mediaStore';
 import { calculateDeliveryFee, createOrderWithPayment } from '../services/orderService';
-import { readStorage, removeStorage } from '../services/storage';
 import { formatINR } from '../utils/currency';
 import type { DeliveryDetails } from '../types';
 
@@ -18,13 +17,22 @@ interface CheckoutDraft {
   delivery: DeliveryDetails;
 }
 
+function readCheckoutDraft(): CheckoutDraft | null {
+  try {
+    const raw = window.sessionStorage.getItem('zevora_checkout_draft');
+    return raw ? (JSON.parse(raw) as CheckoutDraft) : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function PaymentPage() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
   const { items, buyNowItem, clearCart, clearBuyNow } = useCartStore();
   const pushToast = useToastStore((s) => s.push);
 
-  const draft = readStorage<CheckoutDraft | null>('checkout_draft', null);
+  const draft = readCheckoutDraft();
   const orderItems = draft?.mode === 'buynow' && buyNowItem ? [buyNowItem] : items;
   const subtotal = orderItems.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
   const deliveryFee = orderItems.length > 0 ? calculateDeliveryFee(subtotal) : 0;
@@ -90,7 +98,7 @@ export default function PaymentPage() {
         screenshotFileName,
       });
 
-      removeStorage('checkout_draft');
+      window.sessionStorage.removeItem('zevora_checkout_draft');
       if (draft.mode === 'buynow') {
         await clearBuyNow();
       } else {
@@ -194,7 +202,7 @@ export default function PaymentPage() {
                   className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-wine/30 bg-white/80 px-4 py-4 text-xs font-semibold text-wine transition hover:border-gold hover:bg-blush/40"
                 >
                   <ImagePlus className="h-4 w-4" />
-                  Upload payment screenshot (stored in IndexedDB)
+                  Upload payment screenshot (private encrypted storage)
                 </button>
               )}
             </div>

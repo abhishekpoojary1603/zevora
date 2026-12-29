@@ -46,33 +46,45 @@ export default function AdminProductsPage() {
 
   const handleSaveEdit = async () => {
     if (!editing) return;
-    await updateProduct(editing.id, {
-      name: editing.name,
-      category: editing.category,
-      price: Number(editing.price) || 0,
-      stock: Number(editing.stock) || 0,
-      description: editing.description,
-    });
-    setEditing(null);
-    pushToast({ title: 'Product updated', variant: 'success' });
+    try {
+      await updateProduct(editing.id, {
+        name: editing.name,
+        category: editing.category,
+        price: Number(editing.price) || 0,
+        stock: Number(editing.stock) || 0,
+        description: editing.description,
+      });
+      setEditing(null);
+      pushToast({ title: 'Product updated', variant: 'success' });
+    } catch (err) {
+      pushToast({ title: err instanceof Error ? err.message : 'Update failed', variant: 'error' });
+    }
   };
 
   const handleConfirmDelete = async () => {
     if (!deleting) return;
-    await deleteProduct(deleting.id);
-    setDeleting(null);
-    pushToast({ title: 'Product deleted', variant: 'info' });
+    try {
+      await deleteProduct(deleting.id);
+      setDeleting(null);
+      pushToast({ title: 'Product removed from storefront', variant: 'info' });
+    } catch (err) {
+      pushToast({ title: err instanceof Error ? err.message : 'Delete failed', variant: 'error' });
+    }
   };
 
   const handleHamperPriceBlur = async (hamper: Hamper, nextVal: string) => {
     const n = Math.round(Number(nextVal));
     if (!Number.isFinite(n) || n <= 0 || n === hamper.price) return;
-    await updateHamperPrice(hamper.id, n);
-    pushToast({
-      title: 'Hamper price updated',
-      description: 'Live on storefront; past orders keep original snapshot prices.',
-      variant: 'success',
-    });
+    try {
+      await updateHamperPrice(hamper.id, n);
+      pushToast({
+        title: 'Hamper price updated',
+        description: 'Live on storefront; past orders keep original snapshot prices.',
+        variant: 'success',
+      });
+    } catch (err) {
+      pushToast({ title: err instanceof Error ? err.message : 'Price update failed', variant: 'error' });
+    }
   };
 
   const colName = (id: CollectionId) => COLLECTIONS.find((c) => c.id === id)?.name ?? id;

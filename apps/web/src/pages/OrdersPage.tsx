@@ -50,7 +50,7 @@ export default function OrdersPage() {
           <EmptyState
             icon={<Package className="h-6 w-6" />}
             title="Sign in to track your hampers"
-            description="Log in with your account (or try our demo customer account on the sign-in screen) to view orders and live status updates."
+            description="Log in with your account to view orders and live status updates."
             action={
               <Link to="/login?returnTo=/orders" className="btn-primary">
                 Sign In

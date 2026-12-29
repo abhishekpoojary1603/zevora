@@ -1,11 +1,11 @@
 /**
- * Simplified Supabase-backed adapter preserving the existing page API contract
+ * Supabase-backed API adapter preserving the existing page API contract
  * with ZERO changes to UI, styling, layouts, or user flows.
  */
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
 export function setCsrfToken(_token: string | null) {
-  // Supabase Auth handles JWT/session CSRF-safe bearer tokens automatically.
+  // Supabase Auth handles JWT bearer sessions safely without manual CSRF tokens.
 }
 
 export function getCsrfToken(): string | null {
@@ -58,13 +58,13 @@ export async function apiRequest<T>(
 
   if (path === '/auth/register' && method === 'POST') {
     const { error } = await sb.auth.signUp({
-      email: String(payload.email || ''),
+      email: String(payload.email || '').trim().toLowerCase(),
       password: String(payload.password || ''),
       options: {
         emailRedirectTo: `${window.location.origin}/verify-email`,
         data: {
-          name: payload.name,
-          phone: payload.phone,
+          name: String(payload.name || '').trim(),
+          phone: String(payload.phone || '').trim(),
           adultConfirmed: Boolean(payload.adultConfirmed),
           accountNoticeAccepted: Boolean(payload.accountNoticeAccepted),
           marketingConsent: Boolean(payload.marketingConsent),
@@ -77,29 +77,57 @@ export async function apiRequest<T>(
 
   if (path === '/auth/login' && method === 'POST') {
     const { data, error } = await sb.auth.signInWithPassword({
-      email: String(payload.email || ''),
+      email: String(payload.email || '').trim().toLowerCase(),
       password: String(payload.password || ''),
     });
-    if (error || !data.user) throw new ApiClientError('Invalid email or password.', 401, 'LOGIN_ERROR');
-    const { data: profile } = await sb
+    if (error || !data.user) {
+      throw new ApiClientError('Invalid email or password.', 401, 'LOGIN_ERROR');
+    }
+    const { data: profile, error: profErr } = await sb
       .from('profiles')
-      .select('id, name, role')
+      .select('id, name, role, status')
       .eq('id', data.user.id)
       .single();
+    if (profErr || !profile || profile.status !== 'ACTIVE') {
+      await sb.auth.signOut();
+      throw new ApiClientError(
+        profile?.status === 'BLOCKED'
+          ? 'This account has been blocked by an administrator.'
+          : 'Account is unavailable or deleted.',
+        403,
+        'ACCOUNT_INACTIVE'
+      );
+    }
+
+    let requiresMfaSetup = false;
+    let requiresMfaVerify = false;
+    if (profile.role === 'ADMIN' || profile.role === 'STAFF') {
+      const [{ data: aal }, { data: factors }] = await Promise.all([
+        sb.auth.mfa.getAuthenticatorAssuranceLevel(),
+        sb.auth.mfa.listFactors(),
+      ]);
+      const verifiedTotp = (factors?.totp ?? []).filter((f) => f.status === 'verified');
+      if (verifiedTotp.length === 0) {
+        requiresMfaSetup = true;
+      } else if (aal?.currentLevel !== 'aal2') {
+        requiresMfaVerify = true;
+      }
+    }
+
     return {
       user: {
         id: data.user.id,
-        name: profile?.name || data.user.email || 'Customer',
-        role: profile?.role || 'CUSTOMER',
-        requiresMfaSetup: false,
-        requiresMfaVerify: false,
+        name: profile.name || data.user.email || 'Customer',
+        role: profile.role || 'CUSTOMER',
+        requiresMfaSetup,
+        requiresMfaVerify,
       },
       csrfToken: '',
     } as T;
   }
 
   if (path === '/auth/forgot-password' && method === 'POST') {
-    await sb.auth.resetPasswordForEmail(String(payload.email || ''), {
+    await sb.auth.resetPasswordForEmail(String(payload.email || '').trim().toLowerCase(), {
       redirectTo: `${window.location.origin}/reset-password`,
     });
     return { message: 'If an account exists for that email, a reset link has been sent.' } as T;
@@ -108,29 +136,51 @@ export async function apiRequest<T>(
   if (path === '/auth/reset-password' && method === 'POST') {
     const { error } = await sb.auth.updateUser({ password: String(payload.newPassword || '') });
     if (error) throw new ApiClientError(error.message, 400, 'RESET_ERROR');
-    return { message: 'Password updated successfully.' } as T;
+    await sb.auth.signOut({ scope: 'others' }).catch(() => undefined);
+    return { message: 'Password updated successfully. Other devices have been signed out.' } as T;
   }
 
   if (path === '/auth/verify-email' && method === 'POST') {
-    return { message: 'Email verified successfully. You may now sign in.' } as T;
+    const tokenHash = String(payload.tokenHash || payload.token || '');
+    const type = (String(payload.type || 'email') as 'email' | 'signup' | 'magiclink');
+    const code = String(payload.code || '');
+
+    if (code) {
+      const { error } = await sb.auth.exchangeCodeForSession(code);
+      if (error) throw new ApiClientError(error.message, 400, 'VERIFY_ERROR');
+      return { message: 'Email verified successfully. You may now sign in.' } as T;
+    }
+    if (tokenHash) {
+      const { error } = await sb.auth.verifyOtp({ token_hash: tokenHash, type });
+      if (error) throw new ApiClientError(error.message, 400, 'VERIFY_ERROR');
+      return { message: 'Email verified successfully. You may now sign in.' } as T;
+    }
+    const { data: { user } } = await sb.auth.getUser();
+    if (user?.email_confirmed_at) {
+      return { message: 'Email verified successfully. You may now sign in.' } as T;
+    }
+    throw new ApiClientError('Verification token is missing or expired.', 400, 'VERIFY_MISSING');
   }
 
   if (path === '/auth/2fa/setup' && method === 'POST') {
     const { data, error } = await sb.auth.mfa.enroll({ factorType: 'totp' });
     if (error || !data) throw new ApiClientError(error?.message || '2FA setup failed', 400, 'MFA_ERROR');
-    return { otpauthUrl: data.totp.uri, manualKey: data.totp.secret } as T;
+    return { otpauthUrl: data.totp.uri, manualKey: data.totp.secret, factorId: data.id } as T;
   }
 
   if (path === '/auth/2fa/enable' && method === 'POST') {
     const { data: factors } = await sb.auth.mfa.listFactors();
-    const totp = factors?.totp?.[0];
+    const factorId = String(payload.factorId || '');
+    const totp =
+      (factors?.totp ?? []).find((f) => f.id === factorId) ??
+      factors?.totp?.[factors.totp.length - 1];
     if (!totp) throw new ApiClientError('Run 2FA setup first.', 400, 'MFA_MISSING');
     const { data: ch, error: chErr } = await sb.auth.mfa.challenge({ factorId: totp.id });
     if (chErr || !ch) throw new ApiClientError(chErr?.message || 'Challenge failed', 400, 'MFA_ERROR');
     const { error: vErr } = await sb.auth.mfa.verify({
       factorId: totp.id,
       challengeId: ch.id,
-      code: String(payload.code || ''),
+      code: String(payload.code || '').trim(),
     });
     if (vErr) throw new ApiClientError('Invalid authenticator code.', 400, 'MFA_INVALID');
     return { recoveryCodes: [] } as T;
@@ -216,6 +266,17 @@ export async function apiRequest<T>(
   }
 
   if (path === '/privacy/delete-account' && method === 'POST') {
+    const { data: { user } } = await sb.auth.getUser();
+    if (!user?.email) throw new ApiClientError('Sign in first.', 401, 'UNAUTHENTICATED');
+    if (payload.password) {
+      const { error: reauthErr } = await sb.auth.signInWithPassword({
+        email: user.email,
+        password: String(payload.password),
+      });
+      if (reauthErr) {
+        throw new ApiClientError('Incorrect password. Please re-enter your password to confirm deletion.', 401, 'REAUTH_FAILED');
+      }
+    }
     const { data, error } = await sb.functions.invoke('privacy-delete-account', {
       body: { acknowledgeRetention: Boolean(payload.acknowledgeRetention) },
     });

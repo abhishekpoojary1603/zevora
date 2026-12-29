@@ -1,5 +1,14 @@
 import { create } from 'zustand';
-import { getBuyNowItem, getCartItems, saveCartItems, setBuyNowItem } from '../services/cartService';
+import {
+  addCartItemToBackend,
+  clearCartInBackend,
+  getBuyNowItem,
+  getCartItems,
+  removeCartItemFromBackend,
+  setBuyNowItem,
+  updateCartItemInBackend,
+} from '../services/cartService';
+import { subscribeTopic } from '../services/storage';
 import type { CartItem } from '../types';
 
 interface CartState {
@@ -27,35 +36,38 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
 
   addItem: async (item) => {
-    const next = [item, ...get().items];
+    const next = await addCartItemToBackend(item);
     set({ items: next });
-    await saveCartItems(next);
   },
 
   updateItemQuantity: async (itemId, quantity) => {
     const q = Math.max(1, Math.min(20, quantity));
-    const next = get().items.map((item) =>
-      item.id === itemId ? { ...item, quantity: q } : item
-    );
+    set({
+      items: get().items.map((item) => (item.id === itemId ? { ...item, quantity: q } : item)),
+    });
+    const next = await updateCartItemInBackend(itemId, { quantity: q });
     set({ items: next });
-    await saveCartItems(next);
   },
 
   updateItem: async (itemId, updated) => {
-    const next = get().items.map((item) => (item.id === itemId ? updated : item));
+    set({ items: get().items.map((item) => (item.id === itemId ? updated : item)) });
+    const next = await updateCartItemInBackend(itemId, {
+      quantity: updated.quantity,
+      customisation: updated.customisation,
+      addOnSnapshots: updated.addOnSnapshots,
+    });
     set({ items: next });
-    await saveCartItems(next);
   },
 
   removeItem: async (itemId) => {
-    const next = get().items.filter((item) => item.id !== itemId);
+    set({ items: get().items.filter((item) => item.id !== itemId) });
+    const next = await removeCartItemFromBackend(itemId);
     set({ items: next });
-    await saveCartItems(next);
   },
 
   clearCart: async () => {
     set({ items: [] });
-    await saveCartItems([]);
+    await clearCartInBackend();
   },
 
   startBuyNow: async (item) => {
@@ -68,3 +80,8 @@ export const useCartStore = create<CartState>((set, get) => ({
     await setBuyNowItem(null);
   },
 }));
+
+// Re-sync cart when user logs in/out so guest items merge automatically
+subscribeTopic('auth', () => {
+  void useCartStore.getState().hydrate();
+});

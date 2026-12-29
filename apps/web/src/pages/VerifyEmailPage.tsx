@@ -6,19 +6,16 @@ import { apiRequest } from '../services/apiClient';
 
 export default function VerifyEmailPage() {
   const [params] = useSearchParams();
-  const token = params.get('token') || '';
+  const tokenHash = params.get('token_hash') || params.get('token') || '';
+  const type = params.get('type') || 'email';
+  const code = params.get('code') || '';
   const [state, setState] = useState<'loading' | 'success' | 'error'>('loading');
   const [message, setMessage] = useState('Verifying your email link...');
 
   useEffect(() => {
-    if (!token) {
-      setState('error');
-      setMessage('Verification token is missing.');
-      return;
-    }
     apiRequest<{ message: string }>('/auth/verify-email', {
       method: 'POST',
-      body: { token },
+      body: { tokenHash, type, code },
     })
       .then((res) => {
         setState('success');
@@ -28,7 +25,7 @@ export default function VerifyEmailPage() {
         setState('error');
         setMessage(err instanceof Error ? err.message : 'Invalid or expired link.');
       });
-  }, [token]);
+  }, [code, tokenHash, type]);
 
   return (
     <CustomerLayout>

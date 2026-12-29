@@ -38,12 +38,17 @@ export default function AdminOrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [selected, setSelected] = useState<Order | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [bankChecked, setBankChecked] = useState(false);
 
   const load = async () => {
-    const list = await getAllOrders();
-    setOrders(list);
-    if (selected) {
-      setSelected(list.find((o) => o.id === selected.id) ?? null);
+    try {
+      const list = await getAllOrders();
+      setOrders(list);
+      if (selected) {
+        setSelected(list.find((o) => o.id === selected.id) ?? null);
+      }
+    } catch (err) {
+      pushToast({ title: err instanceof Error ? err.message : 'Could not load orders', variant: 'error' });
     }
   };
 
@@ -54,19 +59,33 @@ export default function AdminOrdersPage() {
   }, []);
 
   const handleApprove = async (orderId: string) => {
-    await approvePayment(orderId);
-    pushToast({ title: 'Payment approved', description: 'Customer tracking updated.', variant: 'success' });
+    try {
+      await approvePayment(orderId, bankChecked);
+      setBankChecked(false);
+      pushToast({ title: 'Payment approved', description: 'Customer tracking updated.', variant: 'success' });
+    } catch (err) {
+      pushToast({ title: err instanceof Error ? err.message : 'Approval failed', variant: 'error' });
+    }
   };
 
   const handleReject = async (orderId: string) => {
-    await rejectPayment(orderId, rejectReason || 'UTR could not be matched in bank statement.');
-    setRejectReason('');
-    pushToast({ title: 'Payment rejected', description: 'Customer can now resubmit proof.', variant: 'info' });
+    try {
+      await rejectPayment(orderId, rejectReason || 'UTR could not be matched in bank statement.');
+      setRejectReason('');
+      setBankChecked(false);
+      pushToast({ title: 'Payment rejected', description: 'Customer can now resubmit proof.', variant: 'info' });
+    } catch (err) {
+      pushToast({ title: err instanceof Error ? err.message : 'Rejection failed', variant: 'error' });
+    }
   };
 
   const handleStatusChange = async (orderId: string, status: OrderStatus) => {
-    await updateOrderStatus(orderId, status);
-    pushToast({ title: `Status updated to ${ORDER_STATUS_META[status].label}`, variant: 'success' });
+    try {
+      await updateOrderStatus(orderId, status);
+      pushToast({ title: `Status updated to ${ORDER_STATUS_META[status].label}`, variant: 'success' });
+    } catch (err) {
+      pushToast({ title: err instanceof Error ? err.message : 'Status update blocked', variant: 'error' });
+    }
   };
 
   return (
@@ -153,11 +172,21 @@ export default function AdminOrdersPage() {
 
               {selected.payment.status === 'pending' && (
                 <div className="space-y-2.5 border-t border-[#E5DBD6] pt-3">
+                  <label className="flex cursor-pointer items-start gap-2 text-[11px] text-[#4A3B3F]">
+                    <input
+                      type="checkbox"
+                      checked={bankChecked}
+                      onChange={(e) => setBankChecked(e.target.checked)}
+                      className="mt-0.5 accent-emerald-700"
+                    />
+                    <span>I checked my bank statement directly and confirmed the credit (a screenshot alone is not proof).</span>
+                  </label>
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
+                      disabled={!bankChecked}
                       onClick={() => void handleApprove(selected.id)}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Check className="h-3.5 w-3.5" />
                       Approve Payment

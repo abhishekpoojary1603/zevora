@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { getWishlist, saveWishlist } from '../services/userService';
+import { getWishlist, toggleWishlistItemInDb } from '../services/userService';
+import { subscribeTopic } from '../services/storage';
 import type { WishlistItem } from '../types';
 
 interface WishlistState {
@@ -26,15 +27,22 @@ export const useWishlistStore = create<WishlistState>((set, get) => ({
       ? get().items.filter((i) => i.id !== item.id)
       : [item, ...get().items];
     set({ items: next });
-    await saveWishlist(next);
+    await toggleWishlistItemInDb(item, !exists);
     return !exists;
   },
 
   remove: async (id) => {
+    const existing = get().items.find((i) => i.id === id);
     const next = get().items.filter((i) => i.id !== id);
     set({ items: next });
-    await saveWishlist(next);
+    if (existing) {
+      await toggleWishlistItemInDb(existing, false);
+    }
   },
 
   has: (id) => get().items.some((i) => i.id === id),
 }));
+
+subscribeTopic('auth', () => {
+  void useWishlistStore.getState().hydrate();
+});

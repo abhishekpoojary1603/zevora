@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { LogIn } from 'lucide-react';
 import { CustomerLayout } from '../components/layout/CustomerLayout';
-import { apiRequest, setCsrfToken } from '../services/apiClient';
+import { useAuthStore } from '../store/useAuthStore';
 import { useToastStore } from '../store/useToastStore';
 import { BRAND_INFO } from '../data/catalog';
 
@@ -20,6 +20,7 @@ export default function LoginPage() {
   const [searchParams] = useSearchParams();
   const returnTo = searchParams.get('returnTo') || '/collections';
   const navigate = useNavigate();
+  const login = useAuthStore((s) => s.login);
   const pushToast = useToastStore((s) => s.push);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -34,27 +35,13 @@ export default function LoginPage() {
   const onSubmit = async (values: LoginFormValues) => {
     setFormError(null);
     try {
-      const res = await apiRequest<{
-        user: {
-          id: string;
-          name: string;
-          role: string;
-          requiresMfaSetup: boolean;
-          requiresMfaVerify: boolean;
-        };
-        csrfToken: string;
-      }>('/auth/login', {
-        method: 'POST',
-        body: values,
-      });
-
-      setCsrfToken(res.csrfToken);
+      const res = await login(values.email, values.password);
       pushToast({
         title: `Welcome back, ${res.user.name.split(' ')[0]}!`,
         variant: 'success',
       });
 
-      if (res.user.requiresMfaSetup || res.user.requiresMfaVerify) {
+      if (res.requiresMfaSetup || res.requiresMfaVerify) {
         navigate('/admin/2fa', { replace: true });
         return;
       }
@@ -74,7 +61,7 @@ export default function LoginPage() {
         />
         <h1 className="mt-4 font-display text-3xl font-bold text-wine">Welcome Back</h1>
         <p className="mt-1 text-center text-sm text-ink-muted">
-          Sign in securely with an HttpOnly session cookie — never stored in localStorage.
+          Sign in securely to manage your hampers, saved addresses, and orders.
         </p>
 
         <form

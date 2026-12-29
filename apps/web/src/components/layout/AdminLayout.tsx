@@ -157,7 +157,7 @@ export function AdminLayout() {
               <Menu className="h-5 w-5" />
             </button>
             <p className="text-xs font-medium text-[#7A666C]">
-              Frontend Mock Admin · Changes sync live with customer storefront
+              Supabase Live Admin · Changes sync live with customer storefront
             </p>
           </div>
           <span className="hidden rounded-full bg-[#EFE6E1] px-3 py-1 text-xs font-semibold text-[#541320] sm:inline">

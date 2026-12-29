@@ -23,12 +23,19 @@ export default function AdminInventoryPage() {
 
   const adjust = async (product: Product, nextStock: number) => {
     const safe = Math.max(0, Math.round(nextStock));
-    await updateProductStock(product.id, safe);
-    pushToast({
-      title: `Updated ${product.name} stock`,
-      description: `Now ${safe} units available.`,
-      variant: 'success',
-    });
+    try {
+      await updateProductStock(product.id, safe);
+      pushToast({
+        title: `Updated ${product.name} stock`,
+        description: `Now ${safe} units available.`,
+        variant: 'success',
+      });
+    } catch (err) {
+      pushToast({
+        title: err instanceof Error ? err.message : 'Could not update stock',
+        variant: 'error',
+      });
+    }
   };
 
   const lowStock = products.filter((p) => p.stock <= p.lowStockThreshold);

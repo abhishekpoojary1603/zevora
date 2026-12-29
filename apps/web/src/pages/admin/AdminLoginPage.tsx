@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowLeft, ShieldCheck } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useToastStore } from '../../store/useToastStore';
 import { BRAND_INFO } from '../../data/catalog';
@@ -20,8 +20,12 @@ export default function AdminLoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await adminLogin(email, password);
+      const res = await adminLogin(email, password);
       pushToast({ title: 'Welcome to Admin Studio', variant: 'success' });
+      if (res.requiresMfaSetup || res.requiresMfaVerify) {
+        navigate('/admin/2fa', { replace: true });
+        return;
+      }
       navigate('/admin', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed.');
@@ -43,7 +47,7 @@ export default function AdminLoginPage() {
             Zevora Admin Portal
           </h1>
           <p className="mt-1 text-xs text-[#7A666C]">
-            Mock admin sign-in (real auth &amp; RBAC require a backend).
+            Protected Supabase Admin sign-in with role verification &amp; TOTP 2FA.
           </p>
         </div>
 
@@ -80,19 +84,6 @@ export default function AdminLoginPage() {
           <button type="submit" disabled={submitting} className="btn-primary w-full py-3.5">
             <ShieldCheck className="h-4 w-4" />
             {submitting ? 'Verifying...' : 'Sign In to Dashboard'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setEmail('admin@zevora.example');
-              setPassword('admin123');
-              setError(null);
-            }}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-full border border-[#DFD2CC] bg-[#F6EFEA] px-4 py-2.5 text-xs font-semibold text-[#541320] hover:bg-[#EFE4DD]"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Fill Demo Admin Credentials
           </button>
         </form>
 

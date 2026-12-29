@@ -1,17 +1,33 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { getMfaStatus } from '../../services/authService';
 import { apiRequest } from '../../services/apiClient';
 import { useToastStore } from '../../store/useToastStore';
 
 export default function AdminMfaPage() {
   const pushToast = useToastStore((s) => s.push);
-  const [setupData, setSetupData] = useState<{ otpauthUrl: string; manualKey: string } | null>(null);
+  const navigate = useNavigate();
+  const [setupData, setSetupData] = useState<{ otpauthUrl: string; manualKey: string; factorId?: string } | null>(null);
+  const [existingFactorId, setExistingFactorId] = useState<string | null>(null);
+  const [needsVerify, setNeedsVerify] = useState(false);
+  const [verifiedNow, setVerifiedNow] = useState(false);
   const [code, setCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
+  useEffect(() => {
+    void getMfaStatus().then((status) => {
+      if (status.hasVerifiedTotp && status.factorId) {
+        setExistingFactorId(status.factorId);
+        setNeedsVerify(status.requiresMfaVerify);
+        setVerifiedNow(!status.requiresMfaVerify);
+      }
+    });
+  }, []);
+
   const startSetup = async () => {
     try {
-      const res = await apiRequest<{ otpauthUrl: string; manualKey: string }>('/auth/2fa/setup', {
+      const res = await apiRequest<{ otpauthUrl: string; manualKey: string; factorId?: string }>('/auth/2fa/setup', {
         method: 'POST',
       });
       setSetupData(res);
@@ -25,10 +41,16 @@ export default function AdminMfaPage() {
     try {
       const res = await apiRequest<{ recoveryCodes: string[] }>('/auth/2fa/enable', {
         method: 'POST',
-        body: { code },
+        body: { code, factorId: setupData?.factorId ?? existingFactorId },
       });
       setRecoveryCodes(res.recoveryCodes);
-      pushToast({ title: '2FA enabled successfully', variant: 'success' });
+      setNeedsVerify(false);
+      setVerifiedNow(true);
+      setCode('');
+      pushToast({ title: '2FA verified successfully', variant: 'success' });
+      if (needsVerify) {
+        navigate('/admin', { replace: true });
+      }
     } catch (err) {
       pushToast({ title: err instanceof Error ? err.message : 'Invalid code', variant: 'error' });
     }
@@ -46,6 +68,32 @@ export default function AdminMfaPage() {
       </div>
 
       <div className="rounded-2xl border border-[#E5DBD6] bg-[#FCFAF8] p-6 shadow-sm space-y-4">
+        {verifiedNow && !setupData && (
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
+            Two-factor authentication is <strong>active and verified</strong> for this session.
+          </div>
+        )}
+
+        {needsVerify && existingFactorId && !setupData && (
+          <form onSubmit={confirmEnable} className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs">
+            <p className="font-semibold text-amber-900">
+              Enter the 6-digit code from your authenticator app to verify this admin session:
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <input
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                maxLength={6}
+                placeholder="6-digit code"
+                className="input-field w-40 bg-white font-mono"
+              />
+              <button type="submit" className="btn-primary">
+                Verify Session
+              </button>
+            </div>
+          </form>
+        )}
+
         <button type="button" onClick={() => void startSetup()} className="btn-primary">
           <ShieldCheck className="h-4 w-4" />
           Generate New Authenticator Key
@@ -74,7 +122,7 @@ export default function AdminMfaPage() {
           </div>
         )}
 
-        {recoveryCodes && (
+        {recoveryCodes && recoveryCodes.length > 0 && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
             <p className="font-bold">Save these single-use recovery codes somewhere safe now — they will not be shown again:</p>
             <div className="mt-3 grid grid-cols-2 gap-2 font-mono">

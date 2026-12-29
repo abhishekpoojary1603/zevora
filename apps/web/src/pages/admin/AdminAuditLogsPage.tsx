@@ -37,7 +37,7 @@ export default function AdminAuditLogsPage() {
 
       {error ? (
         <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-xs text-amber-900">
-          {error} *(Start the NestJS API + PostgreSQL stack to inspect live audit events.)*
+          {error}
         </div>
       ) : (
         <div className="overflow-hidden rounded-2xl border border-[#E5DBD6] bg-[#FCFAF8] shadow-sm">
