@@ -49,18 +49,15 @@ export function CollectionCard({
           style={{ background: collection.mood.cardGradient }}
         >
           {/* Image frame */}
-          <div className="relative aspect-[4/3] w-full overflow-hidden">
+          <div
+            className="relative flex aspect-[4/4] w-full items-center justify-center overflow-hidden p-2 sm:aspect-[5/4]"
+            style={{ background: collection.mood.primary }}
+          >
             <img
-              src={collection.image}
+              src={`${collection.image}?v=2`}
               alt={collection.name}
               loading={index < 2 ? 'eager' : 'lazy'}
-              className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-105"
-            />
-            <div
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-20"
-              style={{
-                background: `linear-gradient(to top, ${collection.mood.primary}AA, transparent)`,
-              }}
+              className="h-full w-full rounded-2xl object-contain transition-transform duration-700 ease-out group-hover:scale-[1.03]"
             />
             <span
               className="absolute left-4 top-4 rounded-full px-3.5 py-1 text-[11px] font-semibold uppercase tracking-widest backdrop-blur-md"
