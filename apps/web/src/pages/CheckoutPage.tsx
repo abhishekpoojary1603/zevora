@@ -83,15 +83,8 @@ export default function CheckoutPage() {
     }
   }, [defaultAddr, setValue]);
 
-  // Require mock login before checkout, returning cleanly afterward
-  useEffect(() => {
-    if (authReady && !user) {
-      const returnTo = encodeURIComponent(`/checkout${isBuyNow ? '?mode=buynow' : ''}`);
-      navigate(`/login?returnTo=${returnTo}`, { replace: true });
-    }
-  }, [authReady, isBuyNow, navigate, user]);
-
-  if (!authReady || !cartReady || !user) return null;
+  // Guest checkout enabled — login stays optional for saved addresses
+  if (!authReady || !cartReady) return null;
 
   if (checkoutItems.length === 0) {
     return (
@@ -154,7 +147,7 @@ export default function CheckoutPage() {
               className="glass-card space-y-5 rounded-3xl p-6 shadow-soft sm:p-8"
               noValidate
             >
-              {user.addresses.length > 0 && (
+              {user && user.addresses.length > 0 && (
                 <div>
                   <span className="label-text">Use Saved Address</span>
                   <div className="flex flex-wrap gap-2">
@@ -184,7 +177,7 @@ export default function CheckoutPage() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="recipientName" className="label-text">
-                    Recipient Name *
+                    Full Name / Recipient Name *
                   </label>
                   <input id="recipientName" {...register('recipientName')} className="input-field" />
                   {errors.recipientName && (
@@ -194,7 +187,7 @@ export default function CheckoutPage() {
 
                 <div>
                   <label htmlFor="phone" className="label-text">
-                    Recipient Phone *
+                    Mobile Phone Number *
                   </label>
                   <input id="phone" {...register('phone')} placeholder="+91 98765 43210" className="input-field" />
                   {errors.phone && (

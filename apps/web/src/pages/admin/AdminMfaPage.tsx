@@ -5,11 +5,19 @@ import { getMfaStatus } from '../../services/authService';
 import { apiRequest } from '../../services/apiClient';
 import { useToastStore } from '../../store/useToastStore';
 
+const PENDING_FACTOR_KEY = 'zevora_pending_mfa_factor_id';
+
 export default function AdminMfaPage() {
   const pushToast = useToastStore((s) => s.push);
   const navigate = useNavigate();
   const [setupData, setSetupData] = useState<{ otpauthUrl: string; manualKey: string; factorId?: string } | null>(null);
-  const [existingFactorId, setExistingFactorId] = useState<string | null>(null);
+  const [existingFactorId, setExistingFactorId] = useState<string | null>(() => {
+    try {
+      return window.sessionStorage.getItem(PENDING_FACTOR_KEY);
+    } catch {
+      return null;
+    }
+  });
   const [needsVerify, setNeedsVerify] = useState(false);
   const [verifiedNow, setVerifiedNow] = useState(false);
   const [code, setCode] = useState('');
@@ -21,6 +29,11 @@ export default function AdminMfaPage() {
         setExistingFactorId(status.factorId);
         setNeedsVerify(status.requiresMfaVerify);
         setVerifiedNow(!status.requiresMfaVerify);
+        try {
+          window.sessionStorage.removeItem(PENDING_FACTOR_KEY);
+        } catch {
+          // ignore storage errors
+        }
       }
     });
   }, []);
@@ -31,6 +44,15 @@ export default function AdminMfaPage() {
         method: 'POST',
       });
       setSetupData(res);
+      if (res.factorId) {
+        setExistingFactorId(res.factorId);
+        try {
+          window.sessionStorage.setItem(PENDING_FACTOR_KEY, res.factorId);
+        } catch {
+          // ignore storage errors
+        }
+      }
+      setCode('');
     } catch (err) {
       pushToast({ title: err instanceof Error ? err.message : 'Setup failed', variant: 'error' });
     }
@@ -39,10 +61,25 @@ export default function AdminMfaPage() {
   const confirmEnable = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const res = await apiRequest<{ recoveryCodes: string[] }>('/auth/2fa/enable', {
+      let pendingId: string | null = null;
+      try {
+        pendingId = window.sessionStorage.getItem(PENDING_FACTOR_KEY);
+      } catch {
+        pendingId = null;
+      }
+      const activeFactorId = setupData?.factorId ?? existingFactorId ?? pendingId ?? undefined;
+
+      const res = await apiRequest<{ recoveryCodes: string[]; factorId?: string }>('/auth/2fa/enable', {
         method: 'POST',
-        body: { code, factorId: setupData?.factorId ?? existingFactorId },
+        body: { code, factorId: activeFactorId },
       });
+      try {
+        window.sessionStorage.removeItem(PENDING_FACTOR_KEY);
+      } catch {
+        // ignore storage errors
+      }
+      if (res.factorId) setExistingFactorId(res.factorId);
+      setSetupData(null);
       setRecoveryCodes(res.recoveryCodes);
       setNeedsVerify(false);
       setVerifiedNow(true);

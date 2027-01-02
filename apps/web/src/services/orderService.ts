@@ -63,8 +63,130 @@ export function calculateDeliveryFee(subtotal: number): number {
   return subtotal >= BRAND_INFO.freeDeliveryThreshold ? 0 : BRAND_INFO.standardDeliveryFee;
 }
 
+const GUEST_RECEIPTS_KEY = 'zevora_guest_receipts';
+
+export interface GuestOrderReceipt {
+  orderId: string;
+  orderNumber: string;
+  trackingToken?: string;
+  totalAmount: number;
+  status: OrderStatus;
+  utrLast4: string;
+}
+
+export function saveGuestReceipt(receipt: GuestOrderReceipt): void {
+  try {
+    const raw = window.sessionStorage.getItem(GUEST_RECEIPTS_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, GuestOrderReceipt>) : {};
+    map[receipt.orderId] = receipt;
+    map[receipt.orderNumber] = receipt;
+    window.sessionStorage.setItem(GUEST_RECEIPTS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getGuestReceipt(idOrNumber: string): GuestOrderReceipt | null {
+  try {
+    const raw = window.sessionStorage.getItem(GUEST_RECEIPTS_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, GuestOrderReceipt>;
+    return map[idOrNumber] ?? map[idOrNumber.toUpperCase()] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function mapTrackedOrder(payload: Record<string, unknown>): Order {
+  const status = DB_STATUS_TO_UI[String(payload.status)] ?? 'placed';
+  const rawItems = (Array.isArray(payload.items) ? payload.items : []) as Record<string, unknown>[];
+  const items: OrderItemSnapshot[] = rawItems.map((it) => {
+    const addOnRaw = (Array.isArray(it.addons) ? it.addons : []) as Record<string, unknown>[];
+    const unitBase = Math.round(Number(it.unitBasePaise ?? 0) / 100);
+    const unitAddons = Math.round(Number(it.unitAddonsPaise ?? 0) / 100);
+    return {
+      id: String(it.id),
+      collectionId: String(it.collectionSlug ?? 'gentlemans-affair') as CollectionId,
+      collectionName: String(it.collectionName ?? ''),
+      tier: String(it.tier ?? 'MIN').toLowerCase() as HamperTier,
+      hamperName: String(it.hamperName ?? ''),
+      hamperImage: String(it.hamperImage ?? '/assets/logo.jpeg'),
+      quantity: Number(it.quantity ?? 1),
+      unitBasePrice: unitBase,
+      unitAddOnsPrice: unitAddons,
+      unitTotalPrice: unitBase + unitAddons,
+      lineTotal: Math.round(Number(it.lineTotalPaise ?? 0) / 100),
+      customisation: (it.customisation ?? { id: String(it.id), products: [] }) as Customisation,
+      addOnSnapshots: addOnRaw.map((a, idx) => ({
+        id: `${String(it.id)}-ao-${idx}`,
+        type: DB_CODE_TO_ADDON_TYPE[String(a.code)] ?? 'resin-art',
+        name: String(a.name ?? ''),
+        price: Math.round(Number(a.pricePaise ?? 0) / 100),
+        summary: String(a.summary ?? ''),
+      })),
+    };
+  });
+
+  const pay = (payload.payment ?? {}) as Record<string, unknown>;
+  const del = (payload.delivery ?? {}) as Partial<DeliveryDetails>;
+  const rawHistory = (Array.isArray(payload.statusHistory) ? payload.statusHistory : []) as Record<string, unknown>[];
+
+  return {
+    id: String(payload.id),
+    orderNumber: String(payload.orderNumber),
+    isGuest: Boolean(payload.isGuest),
+    userId: '',
+    customerName: String(del.recipientName ?? 'Customer'),
+    customerEmail: payload.isGuest ? 'Guest Order' : '',
+    items,
+    delivery: {
+      recipientName: String(del.recipientName ?? 'Customer'),
+      phone: String(del.phone ?? ''),
+      line1: String(del.line1 ?? ''),
+      city: String(del.city ?? ''),
+      state: String(del.state ?? ''),
+      pinCode: String(del.pinCode ?? ''),
+      deliveryDate: String(del.deliveryDate ?? ''),
+      giftMessage: del.giftMessage ? String(del.giftMessage) : undefined,
+      hidePrice: Boolean(del.hidePrice ?? true),
+    },
+    subtotal: Math.round(Number(payload.subtotalPaise ?? 0) / 100),
+    deliveryFee: Math.round(Number(payload.deliveryFeePaise ?? 0) / 100),
+    totalAmount: Math.round(Number(payload.totalPaise ?? 0) / 100),
+    status,
+    payment: {
+      id: String(pay.id ?? ''),
+      orderId: String(payload.id),
+      amount: Math.round(Number(pay.amountPaise ?? payload.totalPaise ?? 0) / 100),
+      method: 'upi_qr',
+      utr: pay.utrLast4 ? `••••${String(pay.utrLast4)}` : 'Pending',
+      status:
+        pay.status === 'VERIFIED'
+          ? 'verified'
+          : pay.status === 'REJECTED'
+          ? 'rejected'
+          : 'pending',
+      rejectionReason: pay.rejectionReason ? String(pay.rejectionReason) : undefined,
+      submittedAt: String(pay.createdAt ?? payload.createdAt),
+      verifiedAt: pay.reviewedAt ? String(pay.reviewedAt) : undefined,
+    },
+    statusHistory: rawHistory.map((h) => {
+      const uiSt = DB_STATUS_TO_UI[String(h.toStatus)] ?? 'placed';
+      return {
+        status: uiSt,
+        label: ORDER_STATUS_META[uiSt].label,
+        note: h.note ? String(h.note) : undefined,
+        timestamp: String(h.createdAt),
+      };
+    }),
+    createdAt: String(payload.createdAt),
+    updatedAt: String(payload.updatedAt),
+  };
+}
+
 function mapOrderRow(row: Record<string, unknown>, profileFallback?: { name: string; email: string }): Order {
   const status = DB_STATUS_TO_UI[String(row.status)] ?? 'placed';
+  const isGuest = Boolean(row.is_guest);
   const profRaw = row.profiles as { name?: string; email?: string } | { name?: string; email?: string }[] | null | undefined;
   const prof = Array.isArray(profRaw) ? profRaw[0] : profRaw;
 
@@ -138,9 +260,15 @@ function mapOrderRow(row: Record<string, unknown>, profileFallback?: { name: str
 
   return {
     id: String(row.id),
-    userId: String(row.user_id),
-    customerName: prof?.name ?? profileFallback?.name ?? 'Customer',
-    customerEmail: prof?.email ?? profileFallback?.email ?? '',
+    orderNumber: row.order_number ? String(row.order_number) : undefined,
+    isGuest,
+    userId: row.user_id ? String(row.user_id) : '',
+    customerName: isGuest
+      ? String(row.guest_name ?? delivery.recipientName ?? 'Guest')
+      : (prof?.name ?? profileFallback?.name ?? 'Customer'),
+    customerEmail: isGuest
+      ? 'Guest Checkout'
+      : (prof?.email ?? profileFallback?.email ?? ''),
     items,
     delivery,
     subtotal: Math.round(Number(row.subtotal_paise ?? 0) / 100),
@@ -173,6 +301,9 @@ function mapOrderRow(row: Record<string, unknown>, profileFallback?: { name: str
 const ORDER_SELECT = `
   id,
   order_number,
+  is_guest,
+  guest_name,
+  guest_phone,
   user_id,
   status,
   subtotal_paise,
@@ -240,13 +371,14 @@ export async function getOrdersByUser(userId: string): Promise<Order[]> {
   return (data ?? []).map((row) => mapOrderRow(row as unknown as Record<string, unknown>));
 }
 
-export async function getOrderById(orderId: string): Promise<Order | undefined> {
-  if (!isUuid(orderId)) return undefined;
+export async function getOrderById(orderIdOrNumber: string): Promise<Order | undefined> {
   const sb = requireSupabaseClient();
+  const col = isUuid(orderIdOrNumber) ? 'id' : 'order_number';
+  const val = isUuid(orderIdOrNumber) ? orderIdOrNumber : orderIdOrNumber.trim().toUpperCase();
   const { data, error } = await sb
     .from('orders')
     .select(ORDER_SELECT)
-    .eq('id', orderId)
+    .eq(col, val)
     .maybeSingle();
   if (error || !data) return undefined;
   return mapOrderRow(data as unknown as Record<string, unknown>);
@@ -433,4 +565,111 @@ export async function updateOrderStatus(
   const updated = await getOrderById(orderId);
   if (!updated) throw new Error('Order could not be reloaded.');
   return updated;
+}
+
+export async function createGuestOrderWithPayment(input: {
+  items: CartItem[];
+  delivery: DeliveryDetails;
+  utr: string;
+}): Promise<GuestOrderReceipt> {
+  const sb = requireSupabaseClient();
+  const rpcItems = [];
+  for (const item of input.items) {
+    let hamperUuid = item.hamperId;
+    if (!isUuid(hamperUuid)) {
+      const { data: col } = await sb.from('collections').select('id').eq('slug', item.collectionId).single();
+      const { data: h } = await sb.from('hampers').select('id').eq('collection_id', col!.id).eq('tier', item.tier.toUpperCase()).single();
+      if (!h?.id) throw new Error(`Hamper not found for ${item.hamperName}`);
+      hamperUuid = h.id;
+    }
+
+    const addonCodes = item.addOnSnapshots.map((a) => ADDON_TYPE_TO_DB[a.type]);
+    const addonSummaries: Record<string, string> = {};
+    for (const a of item.addOnSnapshots) {
+      addonSummaries[ADDON_TYPE_TO_DB[a.type]] = a.summary;
+    }
+
+    rpcItems.push({
+      hamperId: hamperUuid,
+      quantity: item.quantity,
+      addonCodes,
+      addonSummaries,
+      customisation: item.customisation,
+    });
+  }
+
+  const { data, error } = await sb.rpc('create_guest_order_with_payment', {
+    p_idempotency_key: createIdempotencyKey(),
+    p_items: rpcItems,
+    p_delivery: input.delivery,
+    p_delivery_date: input.delivery.deliveryDate,
+    p_hide_price: input.delivery.hidePrice,
+    p_utr: input.utr.trim().toUpperCase(),
+  });
+  if (error || !data) {
+    throw new Error(error?.message || 'Could not place guest order.');
+  }
+
+  const res = data as {
+    orderId: string;
+    orderNumber: string;
+    trackingToken?: string | null;
+    totalPaise: number;
+    status: string;
+  };
+  const cleanUtr = input.utr.trim().toUpperCase();
+  const receipt: GuestOrderReceipt = {
+    orderId: res.orderId,
+    orderNumber: res.orderNumber,
+    trackingToken: res.trackingToken ?? undefined,
+    totalAmount: Math.round((res.totalPaise ?? 0) / 100),
+    status: DB_STATUS_TO_UI[res.status] ?? 'payment_pending',
+    utrLast4: cleanUtr.slice(-4),
+  };
+  saveGuestReceipt(receipt);
+  emitTopic('orders');
+  emitTopic('catalog');
+  return receipt;
+}
+
+export async function trackOrderByToken(orderNumber: string, trackingToken: string): Promise<Order | undefined> {
+  const sb = requireSupabaseClient();
+  const { data, error } = await sb.rpc('track_order_by_token', {
+    p_order_number: orderNumber.trim().toUpperCase(),
+    p_tracking_token: trackingToken.trim().toLowerCase(),
+  });
+  if (error) throw new Error(error.message);
+  if (!data) return undefined;
+  return mapTrackedOrder(data as Record<string, unknown>);
+}
+
+export async function resubmitGuestPaymentProof(input: {
+  orderNumber: string;
+  trackingToken: string;
+  utr: string;
+}): Promise<Order> {
+  const sb = requireSupabaseClient();
+  const { data, error } = await sb.rpc('resubmit_guest_payment_proof', {
+    p_order_number: input.orderNumber.trim().toUpperCase(),
+    p_tracking_token: input.trackingToken.trim().toLowerCase(),
+    p_idempotency_key: createIdempotencyKey(),
+    p_utr: input.utr.trim().toUpperCase(),
+  });
+  if (error || !data) throw new Error(error?.message || 'Could not resubmit payment proof.');
+  return mapTrackedOrder(data as Record<string, unknown>);
+}
+
+export async function cancelGuestOrderByToken(input: {
+  orderNumber: string;
+  trackingToken: string;
+  reason?: string;
+}): Promise<Order> {
+  const sb = requireSupabaseClient();
+  const { data, error } = await sb.rpc('cancel_guest_order_by_token', {
+    p_order_number: input.orderNumber.trim().toUpperCase(),
+    p_tracking_token: input.trackingToken.trim().toLowerCase(),
+    p_reason: input.reason ?? 'Cancelled by guest customer',
+  });
+  if (error || !data) throw new Error(error?.message || 'Could not cancel order.');
+  return mapTrackedOrder(data as Record<string, unknown>);
 }

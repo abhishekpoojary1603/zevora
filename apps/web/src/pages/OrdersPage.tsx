@@ -86,7 +86,7 @@ export default function OrdersPage() {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <p className="font-mono text-xs font-bold text-wine">{order.id}</p>
+                      <p className="font-mono text-xs font-bold text-wine">{order.orderNumber ?? order.id}</p>
                       <p className="mt-0.5 text-xs text-ink-muted">
                         Placed {formatDate(order.createdAt)} · To {order.delivery.recipientName}
                       </p>

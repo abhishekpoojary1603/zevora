@@ -11,7 +11,7 @@ import { useMediaUrl } from '../../hooks/useMediaUrl';
 import { Badge, Modal } from '../../components/ui';
 import { useToastStore } from '../../store/useToastStore';
 import { formatINR } from '../../utils/currency';
-import { formatDate } from '../../utils/dates';
+import { formatDate, formatDateTime } from '../../utils/dates';
 import { ORDER_STATUS_META } from '../../utils/pricing';
 import type { Order, OrderStatus } from '../../types';
 
@@ -114,12 +114,19 @@ export default function AdminOrdersPage() {
               {orders.map((order) => (
                 <tr key={order.id} className="hover:bg-[#FAF5F1]">
                   <td className="px-5 py-3.5">
-                    <p className="font-mono font-bold text-[#541320]">{order.id}</p>
+                    <p className="font-mono font-bold text-[#541320]">{order.orderNumber ?? order.id}</p>
                     <p className="text-[11px] text-[#7A666C]">{formatDate(order.createdAt)}</p>
                   </td>
                   <td className="px-5 py-3.5">
-                    <p className="font-medium">{order.customerName}</p>
-                    <p className="text-[11px] text-[#7A666C]">To: {order.delivery.recipientName}</p>
+                    <p className="font-medium">
+                      {order.customerName}{' '}
+                      {order.isGuest && (
+                        <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Guest
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-[11px] text-[#7A666C]">{order.delivery.phone || order.delivery.recipientName}</p>
                   </td>
                   <td className="px-5 py-3.5 font-mono text-[11px]">{order.payment.utr}</td>
                   <td className="px-5 py-3.5 font-semibold">{formatINR(order.totalAmount)}</td>
@@ -148,11 +155,48 @@ export default function AdminOrdersPage() {
       <Modal
         open={Boolean(selected)}
         onClose={() => setSelected(null)}
-        title={selected ? `Order ${selected.id}` : ''}
+        title={selected ? `Order ${selected.orderNumber ?? selected.id}` : ''}
         maxWidth="max-w-2xl"
       >
         {selected && (
           <div className="space-y-5 text-xs">
+            {/* Customer & Delivery Details */}
+            <div className="rounded-2xl border border-[#E5DBD6] bg-white p-4 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold uppercase tracking-wider text-[#7A666C]">
+                  Customer &amp; Delivery Details
+                </p>
+                <span className="text-[11px] text-[#7A666C]">
+                  {formatDateTime(selected.createdAt)}
+                </span>
+              </div>
+              <p className="text-sm font-bold text-[#2B171B]">
+                {selected.customerName}{' '}
+                {selected.isGuest && (
+                  <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                    Guest Order
+                  </span>
+                )}
+              </p>
+              <p className="text-[#4A3B3F]">
+                <strong>Phone:</strong> {selected.delivery.phone || '—'}
+                {selected.customerEmail && !selected.isGuest ? ` · ${selected.customerEmail}` : ''}
+              </p>
+              <p className="text-[#4A3B3F]">
+                <strong>Address:</strong> {selected.delivery.line1}
+                {selected.delivery.line2 ? `, ${selected.delivery.line2}` : ''}, {selected.delivery.city}, {selected.delivery.state} — {selected.delivery.pinCode}
+              </p>
+              <p className="text-[#4A3B3F]">
+                <strong>Delivery Date:</strong> {formatDate(selected.delivery.deliveryDate)} ·{' '}
+                <strong>Hide Price:</strong> {selected.delivery.hidePrice ? 'Yes' : 'No'}
+              </p>
+              {selected.delivery.giftMessage && (
+                <p className="pt-1 italic text-[#541320]">
+                  &ldquo;{selected.delivery.giftMessage}&rdquo;
+                </p>
+              )}
+            </div>
+
             {/* Payment Verification box */}
             <div className="rounded-2xl border border-[#E5DBD6] bg-[#FAF5F1] p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

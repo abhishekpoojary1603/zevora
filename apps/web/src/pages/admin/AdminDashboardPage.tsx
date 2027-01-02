@@ -133,9 +133,16 @@ export default function AdminDashboardPage() {
               {recentOrders.map((order) => (
                 <tr key={order.id} className="hover:bg-[#FAF5F1]">
                   <td className="px-5 py-3.5 font-mono font-semibold text-[#541320]">
-                    {order.id}
+                    {order.orderNumber ?? order.id}
                   </td>
-                  <td className="px-5 py-3.5">{order.customerName}</td>
+                  <td className="px-5 py-3.5">
+                    {order.customerName}
+                    {order.isGuest && (
+                      <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                        Guest
+                      </span>
+                    )}
+                  </td>
                   <td className="px-5 py-3.5 text-[#5A494E]">
                     {order.items[0]?.hamperName}
                   </td>

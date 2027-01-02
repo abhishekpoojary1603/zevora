@@ -243,6 +243,9 @@ export interface OrderStatusEvent {
 
 export interface Order {
   id: string;
+  orderNumber?: string;
+  isGuest?: boolean;
+  trackingToken?: string;
   userId: string;
   customerName: string;
   customerEmail: string;

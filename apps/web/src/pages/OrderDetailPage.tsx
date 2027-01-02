@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, ImagePlus, RefreshCw, XCircle } from 'lucide-react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Check, Copy, ImagePlus, RefreshCw, XCircle } from 'lucide-react';
 import { CustomerLayout } from '../components/layout/CustomerLayout';
 import { OrderTimeline } from '../components/orders/OrderTimeline';
 import { FeedbackForm } from '../components/orders/FeedbackForm';
@@ -8,9 +8,13 @@ import { Badge, ConfirmDialog, EmptyState, Skeleton } from '../components/ui';
 import { useAuthStore } from '../store/useAuthStore';
 import { useToastStore } from '../store/useToastStore';
 import {
+  cancelGuestOrderByToken,
   cancelOrder,
+  getGuestReceipt,
   getOrderById,
+  resubmitGuestPaymentProof,
   resubmitPaymentProof,
+  trackOrderByToken,
 } from '../services/orderService';
 import { saveMediaFile } from '../services/mediaStore';
 import { subscribeTopic } from '../services/storage';
@@ -34,12 +38,19 @@ function ScreenshotPreview({ mediaId }: { mediaId?: string }) {
 
 export default function OrderDetailPage() {
   const { orderId } = useParams<{ orderId: string }>();
+  const [searchParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
   const pushToast = useToastStore((s) => s.push);
+
+  const trackingToken =
+    searchParams.get('token') ||
+    (orderId ? getGuestReceipt(orderId)?.trackingToken : undefined) ||
+    '';
 
   const [order, setOrder] = useState<Order | undefined>();
   const [loading, setLoading] = useState(true);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
 
   const [newUtr, setNewUtr] = useState('');
   const [newMediaId, setNewMediaId] = useState<string | undefined>();
@@ -48,23 +59,43 @@ export default function OrderDetailPage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = async () => {
-    if (!orderId) return;
+    if (!orderId) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
-    const data = await getOrderById(orderId);
-    setOrder(data);
-    setLoading(false);
+    try {
+      if (trackingToken) {
+        const guestOrder = await trackOrderByToken(orderId, trackingToken);
+        setOrder(guestOrder);
+      } else if (user) {
+        const data = await getOrderById(orderId);
+        setOrder(data);
+      } else {
+        setOrder(undefined);
+      }
+    } catch {
+      setOrder(undefined);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     void load();
     return subscribeTopic('orders', () => void load());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orderId]);
+  }, [orderId, trackingToken, user?.id]);
 
   const handleCancel = async () => {
     if (!order) return;
     try {
-      const updated = await cancelOrder(order.id);
+      const updated = trackingToken && order.isGuest
+        ? await cancelGuestOrderByToken({
+            orderNumber: order.orderNumber ?? orderId ?? '',
+            trackingToken,
+          })
+        : await cancelOrder(order.id);
       setOrder(updated);
       setShowCancelConfirm(false);
       pushToast({ title: 'Order cancelled', variant: 'info' });
@@ -86,12 +117,18 @@ export default function OrderDetailPage() {
     }
     setResubmitting(true);
     try {
-      const updated = await resubmitPaymentProof({
-        orderId: order.id,
-        utr: newUtr,
-        screenshotMediaId: newMediaId,
-        screenshotFileName: newFileName,
-      });
+      const updated = trackingToken && order.isGuest
+        ? await resubmitGuestPaymentProof({
+            orderNumber: order.orderNumber ?? orderId ?? '',
+            trackingToken,
+            utr: newUtr,
+          })
+        : await resubmitPaymentProof({
+            orderId: order.id,
+            utr: newUtr,
+            screenshotMediaId: newMediaId,
+            screenshotFileName: newFileName,
+          });
       setOrder(updated);
       setNewUtr('');
       pushToast({
@@ -107,6 +144,19 @@ export default function OrderDetailPage() {
       });
     } finally {
       setResubmitting(false);
+    }
+  };
+
+  const handleCopyId = async () => {
+    const label = order?.orderNumber ?? order?.id;
+    if (!label) return;
+    try {
+      await navigator.clipboard.writeText(label);
+      setCopiedId(true);
+      pushToast({ title: 'Order ID copied!', description: label, variant: 'success' });
+      setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      pushToast({ title: 'Copy failed', variant: 'error' });
     }
   };
 
@@ -152,7 +202,17 @@ export default function OrderDetailPage() {
         <div className="glass-card rounded-3xl p-6 shadow-luxury sm:p-8">
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-gold/20 pb-5">
             <div>
-              <p className="font-mono text-xs font-bold text-gold-dark">{order.id}</p>
+              <div className="inline-flex items-center gap-1.5 font-mono text-xs font-bold text-gold-dark">
+                <span>{order.orderNumber ?? order.id}</span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyId()}
+                  aria-label="Copy Order ID"
+                  className="rounded p-0.5 text-wine/70 hover:bg-blush hover:text-wine"
+                >
+                  {copiedId ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
+                </button>
+              </div>
               <h1 className="mt-1 font-display text-3xl font-bold text-wine">
                 Order Tracking
               </h1>

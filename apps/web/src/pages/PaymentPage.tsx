@@ -8,7 +8,11 @@ import { useAuthStore } from '../store/useAuthStore';
 import { useCartStore } from '../store/useCartStore';
 import { useToastStore } from '../store/useToastStore';
 import { saveMediaFile } from '../services/mediaStore';
-import { calculateDeliveryFee, createOrderWithPayment } from '../services/orderService';
+import {
+  calculateDeliveryFee,
+  createGuestOrderWithPayment,
+  createOrderWithPayment,
+} from '../services/orderService';
 import { formatINR } from '../utils/currency';
 import type { DeliveryDetails } from '../types';
 
@@ -45,7 +49,7 @@ export default function PaymentPage() {
   const [submitting, setSubmitting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  if (!user || !draft || orderItems.length === 0) {
+  if (!draft || orderItems.length === 0) {
     return (
       <CustomerLayout>
         <div className="mx-auto max-w-xl px-4 py-20">
@@ -89,14 +93,25 @@ export default function PaymentPage() {
     setUtrError(null);
     setSubmitting(true);
     try {
-      const order = await createOrderWithPayment({
-        user,
-        items: orderItems,
-        delivery: draft.delivery,
-        utr: clean,
-        screenshotMediaId,
-        screenshotFileName,
-      });
+      let successPath = '';
+      if (user) {
+        const order = await createOrderWithPayment({
+          user,
+          items: orderItems,
+          delivery: draft.delivery,
+          utr: clean,
+          screenshotMediaId,
+          screenshotFileName,
+        });
+        successPath = `/order-success/${order.orderNumber ?? order.id}`;
+      } else {
+        const receipt = await createGuestOrderWithPayment({
+          items: orderItems,
+          delivery: draft.delivery,
+          utr: clean,
+        });
+        successPath = `/order-success/${receipt.orderNumber}`;
+      }
 
       window.sessionStorage.removeItem('zevora_checkout_draft');
       if (draft.mode === 'buynow') {
@@ -110,7 +125,7 @@ export default function PaymentPage() {
         description: 'Status set to Payment verification pending.',
         variant: 'success',
       });
-      navigate(`/order-success/${order.id}`, { replace: true });
+      navigate(successPath, { replace: true });
     } catch (err) {
       pushToast({
         title: 'Could not place order',
@@ -169,43 +184,45 @@ export default function PaymentPage() {
               {utrError && <p className="mt-1.5 text-xs text-rose-700">{utrError}</p>}
             </div>
 
-            <div>
-              <span className="label-text">Payment Screenshot (Optional)</span>
-              <input
-                ref={fileRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => void handleScreenshot(e.target.files?.[0])}
-              />
-              {screenshotMediaId ? (
-                <div className="flex items-center justify-between gap-2 rounded-2xl border border-gold/40 bg-white px-4 py-3">
-                  <span className="truncate text-xs font-medium text-wine">
-                    {screenshotFileName}
-                  </span>
+            {user && (
+              <div>
+                <span className="label-text">Payment Screenshot (Optional)</span>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => void handleScreenshot(e.target.files?.[0])}
+                />
+                {screenshotMediaId ? (
+                  <div className="flex items-center justify-between gap-2 rounded-2xl border border-gold/40 bg-white px-4 py-3">
+                    <span className="truncate text-xs font-medium text-wine">
+                      {screenshotFileName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setScreenshotMediaId(undefined);
+                        setScreenshotFileName(undefined);
+                      }}
+                      className="rounded-full p-1 text-rose-700 hover:bg-rose-50"
+                      aria-label="Remove screenshot"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    onClick={() => {
-                      setScreenshotMediaId(undefined);
-                      setScreenshotFileName(undefined);
-                    }}
-                    className="rounded-full p-1 text-rose-700 hover:bg-rose-50"
-                    aria-label="Remove screenshot"
+                    onClick={() => fileRef.current?.click()}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-wine/30 bg-white/80 px-4 py-4 text-xs font-semibold text-wine transition hover:border-gold hover:bg-blush/40"
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <ImagePlus className="h-4 w-4" />
+                    Upload payment screenshot (private encrypted storage)
                   </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => fileRef.current?.click()}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-wine/30 bg-white/80 px-4 py-4 text-xs font-semibold text-wine transition hover:border-gold hover:bg-blush/40"
-                >
-                  <ImagePlus className="h-4 w-4" />
-                  Upload payment screenshot (private encrypted storage)
-                </button>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             <button
               type="submit"

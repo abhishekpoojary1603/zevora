@@ -163,27 +163,72 @@ export async function apiRequest<T>(
   }
 
   if (path === '/auth/2fa/setup' && method === 'POST') {
-    const { data, error } = await sb.auth.mfa.enroll({ factorType: 'totp' });
+    // Clean up any stale unverified TOTP factors before enrolling a fresh one
+    const { data: existingFactors } = await sb.auth.mfa.listFactors();
+    const staleUnverified = (existingFactors?.all ?? []).filter(
+      (f) => f.factor_type === 'totp' && f.status === 'unverified'
+    );
+    for (const stale of staleUnverified) {
+      await sb.auth.mfa.unenroll({ factorId: stale.id }).catch(() => undefined);
+    }
+
+    const { data, error } = await sb.auth.mfa.enroll({
+      factorType: 'totp',
+      issuer: 'Zevora',
+      friendlyName: 'Zevora Admin Authenticator',
+    });
     if (error || !data) throw new ApiClientError(error?.message || '2FA setup failed', 400, 'MFA_ERROR');
     return { otpauthUrl: data.totp.uri, manualKey: data.totp.secret, factorId: data.id } as T;
   }
 
   if (path === '/auth/2fa/enable' && method === 'POST') {
-    const { data: factors } = await sb.auth.mfa.listFactors();
-    const factorId = String(payload.factorId || '');
-    const totp =
-      (factors?.totp ?? []).find((f) => f.id === factorId) ??
-      factors?.totp?.[factors.totp.length - 1];
-    if (!totp) throw new ApiClientError('Run 2FA setup first.', 400, 'MFA_MISSING');
-    const { data: ch, error: chErr } = await sb.auth.mfa.challenge({ factorId: totp.id });
-    if (chErr || !ch) throw new ApiClientError(chErr?.message || 'Challenge failed', 400, 'MFA_ERROR');
+    const cleanCode = String(payload.code || '').replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(cleanCode)) {
+      throw new ApiClientError('Enter the 6-digit code from your authenticator app.', 400, 'MFA_CODE_FORMAT');
+    }
+
+    const requestedFactorId = String(payload.factorId || '').trim();
+    let targetFactorId = requestedFactorId;
+
+    // `listFactors().totp` ONLY returns verified factors in @supabase/auth-js v2.
+    // Newly enrolled (unverified) factors live in `listFactors().all`!
+    const { data: factors, error: listErr } = await sb.auth.mfa.listFactors();
+    if (listErr) {
+      throw new ApiClientError(listErr.message || 'Unable to check authenticator factors.', 400, 'MFA_ERROR');
+    }
+
+    const allTotp = (factors?.all ?? []).filter((f) => f.factor_type === 'totp');
+    const matchedById = targetFactorId
+      ? allTotp.find((f) => f.id === targetFactorId)
+      : undefined;
+
+    if (matchedById) {
+      targetFactorId = matchedById.id;
+    } else if (!targetFactorId) {
+      const latestUnverified = [...allTotp].reverse().find((f) => f.status === 'unverified');
+      const latestVerified = [...allTotp].reverse().find((f) => f.status === 'verified');
+      targetFactorId = latestUnverified?.id ?? latestVerified?.id ?? '';
+    } else {
+      targetFactorId = '';
+    }
+
+    if (!targetFactorId) {
+      throw new ApiClientError('Run 2FA setup first.', 400, 'MFA_MISSING');
+    }
+
+    const { data: ch, error: chErr } = await sb.auth.mfa.challenge({ factorId: targetFactorId });
+    if (chErr || !ch) {
+      throw new ApiClientError(chErr?.message || 'Unable to start MFA challenge.', 400, 'MFA_ERROR');
+    }
     const { error: vErr } = await sb.auth.mfa.verify({
-      factorId: totp.id,
+      factorId: targetFactorId,
       challengeId: ch.id,
-      code: String(payload.code || '').trim(),
+      code: cleanCode,
     });
-    if (vErr) throw new ApiClientError('Invalid authenticator code.', 400, 'MFA_INVALID');
-    return { recoveryCodes: [] } as T;
+    if (vErr) {
+      throw new ApiClientError(vErr.message || 'Invalid authenticator code.', 400, 'MFA_INVALID');
+    }
+    return { recoveryCodes: [], factorId: targetFactorId } as T;
   }
 
   if (path === '/privacy/my-data' && method === 'GET') {
