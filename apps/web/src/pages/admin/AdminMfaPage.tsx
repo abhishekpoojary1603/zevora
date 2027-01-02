@@ -1,16 +1,23 @@
 import { useEffect, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Check, Copy, ShieldCheck } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
 import { getMfaStatus } from '../../services/authService';
 import { apiRequest } from '../../services/apiClient';
 import { useToastStore } from '../../store/useToastStore';
 
 const PENDING_FACTOR_KEY = 'zevora_pending_mfa_factor_id';
 
+interface MfaSetupData {
+  otpauthUrl: string;
+  manualKey: string;
+  qrCode?: string;
+  factorId?: string;
+}
+
 export default function AdminMfaPage() {
   const pushToast = useToastStore((s) => s.push);
   const navigate = useNavigate();
-  const [setupData, setSetupData] = useState<{ otpauthUrl: string; manualKey: string; factorId?: string } | null>(null);
+  const [setupData, setSetupData] = useState<MfaSetupData | null>(null);
   const [existingFactorId, setExistingFactorId] = useState<string | null>(() => {
     try {
       return window.sessionStorage.getItem(PENDING_FACTOR_KEY);
@@ -18,15 +25,23 @@ export default function AdminMfaPage() {
       return null;
     }
   });
+  const [hasPendingUnverified, setHasPendingUnverified] = useState(false);
   const [needsVerify, setNeedsVerify] = useState(false);
   const [verifiedNow, setVerifiedNow] = useState(false);
   const [code, setCode] = useState('');
+  const [settingUp, setSettingUp] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState(false);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
 
   useEffect(() => {
+    let active = true;
     void getMfaStatus().then((status) => {
+      if (!active) return;
       if (status.hasVerifiedTotp && status.factorId) {
         setExistingFactorId(status.factorId);
+        setHasPendingUnverified(false);
         setNeedsVerify(status.requiresMfaVerify);
         setVerifiedNow(!status.requiresMfaVerify);
         try {
@@ -34,16 +49,56 @@ export default function AdminMfaPage() {
         } catch {
           // ignore storage errors
         }
+      } else if (status.hasUnverifiedTotp && status.unverifiedFactorId) {
+        setExistingFactorId(status.unverifiedFactorId);
+        setHasPendingUnverified(true);
+        setNeedsVerify(false);
+        setVerifiedNow(false);
+        try {
+          window.sessionStorage.setItem(PENDING_FACTOR_KEY, status.unverifiedFactorId);
+        } catch {
+          // ignore storage errors
+        }
+      } else {
+        setExistingFactorId(null);
+        setHasPendingUnverified(false);
+        setNeedsVerify(false);
+        setVerifiedNow(false);
+        try {
+          window.sessionStorage.removeItem(PENDING_FACTOR_KEY);
+        } catch {
+          // ignore storage errors
+        }
       }
     });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const startSetup = async () => {
+  const copyManualKey = async () => {
+    if (!setupData?.manualKey) return;
     try {
-      const res = await apiRequest<{ otpauthUrl: string; manualKey: string; factorId?: string }>('/auth/2fa/setup', {
+      await navigator.clipboard.writeText(setupData.manualKey);
+      setCopiedKey(true);
+      pushToast({ title: 'Authenticator key copied', variant: 'success' });
+      window.setTimeout(() => setCopiedKey(false), 2000);
+    } catch {
+      pushToast({ title: 'Select and copy the key manually', variant: 'info' });
+    }
+  };
+
+  const startSetup = async () => {
+    setErrorMessage(null);
+    setSettingUp(true);
+    try {
+      const res = await apiRequest<MfaSetupData>('/auth/2fa/setup', {
         method: 'POST',
       });
       setSetupData(res);
+      setHasPendingUnverified(true);
+      setVerifiedNow(false);
+      setCopiedKey(false);
       if (res.factorId) {
         setExistingFactorId(res.factorId);
         try {
@@ -54,12 +109,26 @@ export default function AdminMfaPage() {
       }
       setCode('');
     } catch (err) {
-      pushToast({ title: err instanceof Error ? err.message : 'Setup failed', variant: 'error' });
+      const message = err instanceof Error ? err.message : 'Setup failed';
+      setErrorMessage(message);
+      pushToast({ title: message, variant: 'error' });
+    } finally {
+      setSettingUp(false);
     }
   };
 
   const confirmEnable = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleaned = code.replace(/\D/g, '').slice(0, 6);
+    if (cleaned.length !== 6) {
+      const message = 'Enter the 6-digit code from your authenticator app.';
+      setErrorMessage(message);
+      pushToast({ title: message, variant: 'error' });
+      return;
+    }
+
+    setErrorMessage(null);
+    setVerifying(true);
     try {
       let pendingId: string | null = null;
       try {
@@ -71,7 +140,7 @@ export default function AdminMfaPage() {
 
       const res = await apiRequest<{ recoveryCodes: string[]; factorId?: string }>('/auth/2fa/enable', {
         method: 'POST',
-        body: { code, factorId: activeFactorId },
+        body: { code: cleaned, factorId: activeFactorId },
       });
       try {
         window.sessionStorage.removeItem(PENDING_FACTOR_KEY);
@@ -80,6 +149,7 @@ export default function AdminMfaPage() {
       }
       if (res.factorId) setExistingFactorId(res.factorId);
       setSetupData(null);
+      setHasPendingUnverified(false);
       setRecoveryCodes(res.recoveryCodes);
       setNeedsVerify(false);
       setVerifiedNow(true);
@@ -89,7 +159,11 @@ export default function AdminMfaPage() {
         navigate('/admin', { replace: true });
       }
     } catch (err) {
-      pushToast({ title: err instanceof Error ? err.message : 'Invalid code', variant: 'error' });
+      const message = err instanceof Error ? err.message : 'Invalid code';
+      setErrorMessage(message);
+      pushToast({ title: message, variant: 'error' });
+    } finally {
+      setVerifying(false);
     }
   };
 
@@ -105,9 +179,20 @@ export default function AdminMfaPage() {
       </div>
 
       <div className="rounded-2xl border border-[#E5DBD6] bg-[#FCFAF8] p-6 shadow-sm space-y-4">
+        {errorMessage && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800">
+            {errorMessage}
+          </div>
+        )}
+
         {verifiedNow && !setupData && (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
-            Two-factor authentication is <strong>active and verified</strong> for this session.
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs text-emerald-900">
+            <span>
+              Two-factor authentication is <strong>active and verified</strong> for this session.
+            </span>
+            <Link to="/admin" className="font-semibold text-emerald-900 underline underline-offset-4">
+              Go to Admin Dashboard
+            </Link>
           </div>
         )}
 
@@ -119,42 +204,101 @@ export default function AdminMfaPage() {
             <div className="flex flex-wrap gap-2">
               <input
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]*"
                 maxLength={6}
                 placeholder="6-digit code"
-                className="input-field w-40 bg-white font-mono"
+                className="input-field w-40 bg-white font-mono tracking-[0.2em]"
               />
-              <button type="submit" className="btn-primary">
-                Verify Session
+              <button type="submit" disabled={verifying} className="btn-primary">
+                {verifying ? 'Verifying...' : 'Verify Session'}
               </button>
             </div>
           </form>
         )}
 
-        <button type="button" onClick={() => void startSetup()} className="btn-primary">
+        {!needsVerify && hasPendingUnverified && existingFactorId && !setupData && (
+          <form onSubmit={confirmEnable} className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs">
+            <p className="font-semibold text-amber-900">
+              You have an unconfirmed authenticator setup. Enter the 6-digit code from your authenticator app to confirm it, or generate a new key below:
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <input
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]*"
+                maxLength={6}
+                placeholder="6-digit code"
+                className="input-field w-40 bg-white font-mono tracking-[0.2em]"
+              />
+              <button type="submit" disabled={verifying} className="btn-primary">
+                {verifying ? 'Confirming...' : 'Confirm & Enable 2FA'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        <button
+          type="button"
+          onClick={() => void startSetup()}
+          disabled={settingUp || verifying}
+          className="btn-primary"
+        >
           <ShieldCheck className="h-4 w-4" />
-          Generate New Authenticator Key
+          {settingUp ? 'Generating Key...' : 'Generate New Authenticator Key'}
         </button>
 
         {setupData && (
           <div className="space-y-4 rounded-xl border border-[#E5DBD6] bg-white p-4 text-xs">
             <p className="font-semibold text-[#2B171B]">
-              Add this key to your authenticator app (Google Authenticator, Authy, 1Password, etc.):
+              Scan this QR code or add the key manually in your authenticator app (Google Authenticator, Authy, 1Password, etc.):
             </p>
-            <code className="block break-all rounded-lg bg-[#F6EFEA] px-3 py-2 font-mono text-sm font-bold text-[#541320]">
-              {setupData.manualKey}
-            </code>
-            <form onSubmit={confirmEnable} className="flex flex-wrap gap-2">
-              <input
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                maxLength={6}
-                placeholder="6-digit code"
-                className="input-field w-40 bg-white font-mono"
-              />
-              <button type="submit" className="btn-primary">
-                Verify &amp; Enable 2FA
+            {setupData.qrCode && (
+              <div className="flex justify-center rounded-xl border border-[#E5DBD6] bg-[#FCFAF8] p-3">
+                <img
+                  src={setupData.qrCode}
+                  alt="Scan this QR code with your authenticator app"
+                  className="h-44 w-44 rounded-lg bg-white p-1"
+                />
+              </div>
+            )}
+            <div className="flex items-center gap-2">
+              <code className="block flex-1 break-all rounded-lg bg-[#F6EFEA] px-3 py-2 font-mono text-sm font-bold text-[#541320]">
+                {setupData.manualKey}
+              </code>
+              <button
+                type="button"
+                onClick={() => void copyManualKey()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#E5DBD6] bg-[#FCFAF8] px-3 py-2 text-xs font-semibold text-[#541320] hover:bg-[#EFE6E1]"
+              >
+                {copiedKey ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                {copiedKey ? 'Copied' : 'Copy'}
               </button>
+            </div>
+            <form onSubmit={confirmEnable} className="space-y-2">
+              <label htmlFor="mfa-code" className="block font-medium text-[#4A3B3F]">
+                Enter the 6-digit code shown in your app to confirm:
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  id="mfa-code"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]*"
+                  maxLength={6}
+                  placeholder="6-digit code"
+                  className="input-field w-40 bg-white font-mono tracking-[0.2em]"
+                />
+                <button type="submit" disabled={verifying} className="btn-primary">
+                  {verifying ? 'Verifying...' : 'Verify & Enable 2FA'}
+                </button>
+              </div>
             </form>
           </div>
         )}

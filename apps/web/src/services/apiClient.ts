@@ -175,10 +175,30 @@ export async function apiRequest<T>(
     const { data, error } = await sb.auth.mfa.enroll({
       factorType: 'totp',
       issuer: 'Zevora',
-      friendlyName: 'Zevora Admin Authenticator',
+      friendlyName: `Zevora Admin ${Date.now().toString(36)}`,
     });
     if (error || !data) throw new ApiClientError(error?.message || '2FA setup failed', 400, 'MFA_ERROR');
-    return { otpauthUrl: data.totp.uri, manualKey: data.totp.secret, factorId: data.id } as T;
+
+    // Normalize Supabase SVG QR code data URI so browsers never truncate on `#` characters.
+    let qrCode = '';
+    const rawQr = data.totp.qr_code || '';
+    if (rawQr.startsWith('data:image/svg+xml;utf-8,')) {
+      const svgBody = rawQr.slice('data:image/svg+xml;utf-8,'.length);
+      qrCode = svgBody.includes('<svg')
+        ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgBody)}`
+        : rawQr;
+    } else if (rawQr.trim().startsWith('<svg')) {
+      qrCode = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rawQr)}`;
+    } else if (rawQr) {
+      qrCode = rawQr;
+    }
+
+    return {
+      otpauthUrl: data.totp.uri,
+      manualKey: data.totp.secret,
+      qrCode,
+      factorId: data.id,
+    } as T;
   }
 
   if (path === '/auth/2fa/enable' && method === 'POST') {
@@ -188,7 +208,7 @@ export async function apiRequest<T>(
     }
 
     const requestedFactorId = String(payload.factorId || '').trim();
-    let targetFactorId = requestedFactorId;
+    let targetFactorId = '';
 
     // `listFactors().totp` ONLY returns verified factors in @supabase/auth-js v2.
     // Newly enrolled (unverified) factors live in `listFactors().all`!
@@ -198,18 +218,16 @@ export async function apiRequest<T>(
     }
 
     const allTotp = (factors?.all ?? []).filter((f) => f.factor_type === 'totp');
-    const matchedById = targetFactorId
-      ? allTotp.find((f) => f.id === targetFactorId)
+    const matchedById = requestedFactorId
+      ? allTotp.find((f) => f.id === requestedFactorId)
       : undefined;
 
     if (matchedById) {
       targetFactorId = matchedById.id;
-    } else if (!targetFactorId) {
+    } else {
       const latestUnverified = [...allTotp].reverse().find((f) => f.status === 'unverified');
       const latestVerified = [...allTotp].reverse().find((f) => f.status === 'verified');
       targetFactorId = latestUnverified?.id ?? latestVerified?.id ?? '';
-    } else {
-      targetFactorId = '';
     }
 
     if (!targetFactorId) {
@@ -226,7 +244,10 @@ export async function apiRequest<T>(
       code: cleanCode,
     });
     if (vErr) {
-      throw new ApiClientError(vErr.message || 'Invalid authenticator code.', 400, 'MFA_INVALID');
+      const msg = vErr.message?.toLowerCase().includes('invalid')
+        ? 'Invalid or expired 6-digit code. Check the latest code in your authenticator app and try again.'
+        : vErr.message || 'Invalid authenticator code.';
+      throw new ApiClientError(msg, 400, 'MFA_INVALID');
     }
     return { recoveryCodes: [], factorId: targetFactorId } as T;
   }

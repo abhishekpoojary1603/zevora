@@ -85,24 +85,44 @@ export function getPublicUser(user: User): User {
 
 export async function getMfaStatus(): Promise<{
   hasVerifiedTotp: boolean;
+  hasUnverifiedTotp: boolean;
   requiresMfaSetup: boolean;
   requiresMfaVerify: boolean;
   factorId?: string;
+  unverifiedFactorId?: string;
 }> {
-  if (!supabase) return { hasVerifiedTotp: false, requiresMfaSetup: false, requiresMfaVerify: false };
+  if (!supabase) {
+    return {
+      hasVerifiedTotp: false,
+      hasUnverifiedTotp: false,
+      requiresMfaSetup: false,
+      requiresMfaVerify: false,
+    };
+  }
   const [{ data: aal }, { data: factors }] = await Promise.all([
     supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
     supabase.auth.mfa.listFactors(),
   ]);
-  const verified = (factors?.totp ?? []).filter((f) => f.status === 'verified');
+  const allTotp = (factors?.all ?? []).filter((f) => f.factor_type === 'totp');
+  const verified = allTotp.filter((f) => f.status === 'verified');
+  const unverified = allTotp.filter((f) => f.status === 'unverified');
+  const latestUnverified = unverified.length > 0 ? unverified[unverified.length - 1] : undefined;
   if (verified.length === 0) {
-    return { hasVerifiedTotp: false, requiresMfaSetup: true, requiresMfaVerify: false };
+    return {
+      hasVerifiedTotp: false,
+      hasUnverifiedTotp: Boolean(latestUnverified),
+      requiresMfaSetup: true,
+      requiresMfaVerify: false,
+      unverifiedFactorId: latestUnverified?.id,
+    };
   }
   return {
     hasVerifiedTotp: true,
+    hasUnverifiedTotp: Boolean(latestUnverified),
     requiresMfaSetup: false,
     requiresMfaVerify: aal?.currentLevel !== 'aal2',
     factorId: verified[0].id,
+    unverifiedFactorId: latestUnverified?.id,
   };
 }
 
