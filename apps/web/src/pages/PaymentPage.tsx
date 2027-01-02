@@ -148,11 +148,11 @@ export default function PaymentPage() {
             Complete Payment
           </h1>
           <p className="mt-2 text-sm text-ink-muted">
-            Scan the QR below, pay <strong>{formatINR(total)}</strong>, and share your UPI transaction ID (UTR).
+            Scan the QR or tap <strong>Pay using UPI</strong>, pay <strong>{formatINR(total)}</strong>, and share your UPI transaction ID (UTR).
           </p>
         </header>
 
-        <div className="grid gap-8 md:grid-cols-[320px_1fr]">
+        <div className="grid gap-8 md:grid-cols-[340px_1fr]">
           <QrPlaceholder amount={total} />
 
           <form
