@@ -11,6 +11,7 @@ export const BRAND_INFO = {
   name: 'Zevora',
   splashTagline: "#someone's love language, packed with love",
   logoPath: '/assets/logo.jpeg',
+  introVideoPath: '/assets/intro.mp4',
   paymentQrPath: '/assets/payment-qr.jpeg',
   upiId: '7259424391@ibl',
   upiPayeeName: 'ABHISHEK R POOJARI',
