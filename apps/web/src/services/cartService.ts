@@ -5,18 +5,28 @@ import { emitTopic } from './storage';
 const GUEST_CART_KEY = 'zevora_guest_cart';
 const BUY_NOW_KEY = 'zevora_buy_now_item';
 
-function readSession<T>(key: string, fallback: T): T {
+function readPersist<T>(key: string, fallback: T): T {
   try {
-    const raw = window.sessionStorage.getItem(key);
+    const raw = window.localStorage.getItem(key) ?? window.sessionStorage.getItem(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
   } catch {
     return fallback;
   }
 }
 
-function writeSession<T>(key: string, val: T): void {
+function writePersist<T>(key: string, val: T): void {
   try {
-    window.sessionStorage.setItem(key, JSON.stringify(val));
+    window.localStorage.setItem(key, JSON.stringify(val));
+    window.sessionStorage.removeItem(key);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function removePersist(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+    window.sessionStorage.removeItem(key);
   } catch {
     // ignore storage errors
   }
@@ -27,14 +37,14 @@ function isUuid(id: string): boolean {
 }
 
 export async function getCartItems(): Promise<CartItem[]> {
-  if (!supabase) return readSession<CartItem[]>(GUEST_CART_KEY, []);
+  if (!supabase) return readPersist<CartItem[]>(GUEST_CART_KEY, []);
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) return readSession<CartItem[]>(GUEST_CART_KEY, []);
+  if (!user) return readPersist<CartItem[]>(GUEST_CART_KEY, []);
 
   // Merge any guest cart items built prior to login into Supabase once
-  const guest = readSession<CartItem[]>(GUEST_CART_KEY, []);
+  const guest = readPersist<CartItem[]>(GUEST_CART_KEY, []);
   if (guest.length > 0) {
-    window.sessionStorage.removeItem(GUEST_CART_KEY);
+    removePersist(GUEST_CART_KEY);
     await syncGuestItemsToDb(user.id, guest);
   }
 
@@ -127,15 +137,15 @@ async function syncGuestItemsToDb(userId: string, items: CartItem[]): Promise<vo
 
 export async function addCartItemToBackend(item: CartItem): Promise<CartItem[]> {
   if (!supabase) {
-    const next = [item, ...readSession<CartItem[]>(GUEST_CART_KEY, [])];
-    writeSession(GUEST_CART_KEY, next);
+    const next = [item, ...readPersist<CartItem[]>(GUEST_CART_KEY, [])];
+    writePersist(GUEST_CART_KEY, next);
     emitTopic('cart');
     return next;
   }
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) {
-    const next = [item, ...readSession<CartItem[]>(GUEST_CART_KEY, [])];
-    writeSession(GUEST_CART_KEY, next);
+    const next = [item, ...readPersist<CartItem[]>(GUEST_CART_KEY, [])];
+    writePersist(GUEST_CART_KEY, next);
     emitTopic('cart');
     return next;
   }
@@ -156,19 +166,19 @@ export async function addCartItemToBackend(item: CartItem): Promise<CartItem[]> 
 
 export async function updateCartItemInBackend(itemId: string, patch: { quantity?: number; customisation?: Customisation; addOnSnapshots?: AddOnSnapshot[] }): Promise<CartItem[]> {
   if (!supabase) {
-    const next = readSession<CartItem[]>(GUEST_CART_KEY, []).map((i) =>
+    const next = readPersist<CartItem[]>(GUEST_CART_KEY, []).map((i) =>
       i.id === itemId ? { ...i, ...patch } : i
     );
-    writeSession(GUEST_CART_KEY, next);
+    writePersist(GUEST_CART_KEY, next);
     emitTopic('cart');
     return next;
   }
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) {
-    const next = readSession<CartItem[]>(GUEST_CART_KEY, []).map((i) =>
+    const next = readPersist<CartItem[]>(GUEST_CART_KEY, []).map((i) =>
       i.id === itemId ? { ...i, ...patch } : i
     );
-    writeSession(GUEST_CART_KEY, next);
+    writePersist(GUEST_CART_KEY, next);
     emitTopic('cart');
     return next;
   }
@@ -186,15 +196,15 @@ export async function updateCartItemInBackend(itemId: string, patch: { quantity?
 
 export async function removeCartItemFromBackend(itemId: string): Promise<CartItem[]> {
   if (!supabase) {
-    const next = readSession<CartItem[]>(GUEST_CART_KEY, []).filter((i) => i.id !== itemId);
-    writeSession(GUEST_CART_KEY, next);
+    const next = readPersist<CartItem[]>(GUEST_CART_KEY, []).filter((i) => i.id !== itemId);
+    writePersist(GUEST_CART_KEY, next);
     emitTopic('cart');
     return next;
   }
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) {
-    const next = readSession<CartItem[]>(GUEST_CART_KEY, []).filter((i) => i.id !== itemId);
-    writeSession(GUEST_CART_KEY, next);
+    const next = readPersist<CartItem[]>(GUEST_CART_KEY, []).filter((i) => i.id !== itemId);
+    writePersist(GUEST_CART_KEY, next);
     emitTopic('cart');
     return next;
   }
@@ -205,7 +215,7 @@ export async function removeCartItemFromBackend(itemId: string): Promise<CartIte
 }
 
 export async function clearCartInBackend(): Promise<void> {
-  window.sessionStorage.removeItem(GUEST_CART_KEY);
+  removePersist(GUEST_CART_KEY);
   if (supabase) {
     const { data: { user } } = await supabase.auth.getUser();
     if (user) {
@@ -226,12 +236,12 @@ export async function saveCartItems(items: CartItem[]): Promise<CartItem[]> {
 
 export async function setBuyNowItem(item: CartItem | null): Promise<void> {
   if (item) {
-    writeSession(BUY_NOW_KEY, item);
+    writePersist(BUY_NOW_KEY, item);
   } else {
-    window.sessionStorage.removeItem(BUY_NOW_KEY);
+    removePersist(BUY_NOW_KEY);
   }
 }
 
 export async function getBuyNowItem(): Promise<CartItem | null> {
-  return readSession<CartItem | null>(BUY_NOW_KEY, null);
+  return readPersist<CartItem | null>(BUY_NOW_KEY, null);
 }

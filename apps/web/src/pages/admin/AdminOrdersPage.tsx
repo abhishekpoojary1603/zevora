@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Check, Eye, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Check, Eye, RefreshCw, X } from 'lucide-react';
+import { supabase } from '../../lib/supabase';
 import {
   approvePayment,
   getAllOrders,
@@ -39,24 +40,47 @@ export default function AdminOrdersPage() {
   const [selected, setSelected] = useState<Order | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [bankChecked, setBankChecked] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const load = async () => {
+  const load = useCallback(async (manual = false) => {
+    if (manual) setRefreshing(true);
     try {
       const list = await getAllOrders();
       setOrders(list);
-      if (selected) {
-        setSelected(list.find((o) => o.id === selected.id) ?? null);
-      }
+      setSelected((prev) => (prev ? (list.find((o) => o.id === prev.id) ?? null) : null));
     } catch (err) {
       pushToast({ title: err instanceof Error ? err.message : 'Could not load orders', variant: 'error' });
+    } finally {
+      setLoading(false);
+      if (manual) setRefreshing(false);
     }
-  };
+  }, [pushToast]);
 
   useEffect(() => {
     void load();
-    return subscribeTopic('orders', () => void load());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const unsub = subscribeTopic('orders', () => void load());
+
+    // Live cross-device updates via Supabase Realtime (RLS-enforced)
+    const channel = supabase
+      ? supabase
+          .channel('admin-orders-page')
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => void load())
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'payments' }, () => void load())
+          .subscribe()
+      : null;
+
+    // Fallback polling every 20s while tab is visible
+    const poll = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void load();
+    }, 20000);
+
+    return () => {
+      unsub();
+      window.clearInterval(poll);
+      if (channel && supabase) void supabase.removeChannel(channel);
+    };
+  }, [load]);
 
   const handleApprove = async (orderId: string) => {
     try {
@@ -90,11 +114,22 @@ export default function AdminOrdersPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-3xl font-bold text-[#2B171B]">Manage Orders</h1>
-        <p className="mt-1 text-sm text-[#7A666C]">
-          Verify UPI transaction IDs, inspect customisations, and update fulfilment stages.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-display text-3xl font-bold text-[#2B171B]">Manage Orders</h1>
+          <p className="mt-1 text-sm text-[#7A666C]">
+            Verify UPI transaction IDs, inspect customisations, and update fulfilment stages.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void load(true)}
+          disabled={refreshing}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DBD6] bg-[#FCFAF8] px-3.5 py-2 text-xs font-semibold text-[#541320] transition hover:bg-[#EFE6E1] disabled:opacity-60"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          {refreshing ? 'Refreshing...' : 'Refresh'}
+        </button>
       </div>
 
       <div className="overflow-hidden rounded-2xl border border-[#E5DBD6] bg-[#FCFAF8] shadow-sm">
@@ -111,7 +146,20 @@ export default function AdminOrdersPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFE7E2]">
-              {orders.map((order) => (
+              {loading ? (
+                <tr>
+                  <td colSpan={6} className="px-5 py-10 text-center text-xs text-[#7A666C]">
+                    Loading orders...
+                  </td>
+                </tr>
+              ) : orders.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-5 py-10 text-center text-xs text-[#7A666C]">
+                    No orders yet. Orders placed from any mobile or desktop device appear here automatically.
+                  </td>
+                </tr>
+              ) : (
+                orders.map((order) => (
                 <tr key={order.id} className="hover:bg-[#FAF5F1]">
                   <td className="px-5 py-3.5">
                     <p className="font-mono font-bold text-[#541320]">{order.orderNumber ?? order.id}</p>
@@ -146,7 +194,8 @@ export default function AdminOrdersPage() {
                     </button>
                   </td>
                 </tr>
-              ))}
+                ))
+              )}
             </tbody>
           </table>
         </div>

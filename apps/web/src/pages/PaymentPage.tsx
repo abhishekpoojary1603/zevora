@@ -19,14 +19,34 @@ import type { DeliveryDetails } from '../types';
 interface CheckoutDraft {
   mode: 'cart' | 'buynow';
   delivery: DeliveryDetails;
+  savedAt?: number;
 }
+
+const CHECKOUT_DRAFT_TTL_MS = 2 * 60 * 60 * 1000;
 
 function readCheckoutDraft(): CheckoutDraft | null {
   try {
-    const raw = window.sessionStorage.getItem('zevora_checkout_draft');
-    return raw ? (JSON.parse(raw) as CheckoutDraft) : null;
+    const raw =
+      window.localStorage.getItem('zevora_checkout_draft') ??
+      window.sessionStorage.getItem('zevora_checkout_draft');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CheckoutDraft;
+    if (parsed.savedAt && Date.now() - parsed.savedAt > CHECKOUT_DRAFT_TTL_MS) {
+      clearCheckoutDraft();
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
+  }
+}
+
+function clearCheckoutDraft(): void {
+  try {
+    window.localStorage.removeItem('zevora_checkout_draft');
+    window.sessionStorage.removeItem('zevora_checkout_draft');
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -113,7 +133,7 @@ export default function PaymentPage() {
         successPath = `/order-success/${receipt.orderNumber}`;
       }
 
-      window.sessionStorage.removeItem('zevora_checkout_draft');
+      clearCheckoutDraft();
       if (draft.mode === 'buynow') {
         await clearBuyNow();
       } else {

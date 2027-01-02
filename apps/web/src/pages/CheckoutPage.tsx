@@ -112,13 +112,17 @@ export default function CheckoutPage() {
 
   const handleProceedToPayment = () => {
     if (!savedDetails) return;
-    window.sessionStorage.setItem(
-      'zevora_checkout_draft',
-      JSON.stringify({
+    try {
+      const payload = JSON.stringify({
         mode: isBuyNow ? 'buynow' : 'cart',
         delivery: savedDetails,
-      })
-    );
+        savedAt: Date.now(),
+      });
+      window.localStorage.setItem('zevora_checkout_draft', payload);
+      window.sessionStorage.removeItem('zevora_checkout_draft');
+    } catch {
+      // ignore storage errors
+    }
     navigate('/payment');
   };
 
