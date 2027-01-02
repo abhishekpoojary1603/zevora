@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Heart, Mail, Phone, ShieldCheck } from 'lucide-react';
+import { Heart, Mail, ShieldCheck } from 'lucide-react';
 import { BRAND_INFO } from '../../data/catalog';
 
 export function Footer() {
@@ -78,13 +78,14 @@ export function Footer() {
         <div>
           <h4 className="font-display text-base font-semibold text-gold-light">Reach Out</h4>
           <ul className="mt-4 space-y-3 text-sm text-ivory/80">
-            <li className="flex items-center gap-2">
-              <Mail className="h-4 w-4 text-gold-light" />
-              <span>{BRAND_INFO.supportEmail}</span>
-            </li>
-            <li className="flex items-center gap-2">
-              <Phone className="h-4 w-4 text-gold-light" />
-              <span>{BRAND_INFO.supportPhone}</span>
+            <li>
+              <a
+                href={`mailto:${BRAND_INFO.supportEmail}`}
+                className="flex items-center gap-2 transition hover:text-gold-light"
+              >
+                <Mail className="h-4 w-4 text-gold-light" />
+                <span>{BRAND_INFO.supportEmail}</span>
+              </a>
             </li>
           </ul>
           <div className="mt-5">

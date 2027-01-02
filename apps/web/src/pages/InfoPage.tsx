@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ChevronDown, Mail, Phone, Send, Sparkles } from 'lucide-react';
+import { ChevronDown, Mail, Send, Sparkles } from 'lucide-react';
 import { CustomerLayout } from '../components/layout/CustomerLayout';
 import {
   FAQ_ITEMS,
@@ -106,7 +106,14 @@ export default function InfoPage({ kind }: { kind: InfoPageKind }) {
                   </div>
                 ))}
               </div>
-              <p className="mt-6 text-[11px] text-ink-soft">
+              <a
+                href={`mailto:${BRAND_INFO.supportEmail}`}
+                className="mt-6 inline-flex items-center gap-2 rounded-full border border-gold/40 bg-white px-5 py-2 text-xs font-semibold text-wine transition hover:bg-blush/50"
+              >
+                <Mail className="h-4 w-4 text-gold-dark" />
+                {BRAND_INFO.supportEmail}
+              </a>
+              <p className="mt-4 text-[11px] text-ink-soft">
                 Placeholder brand copy — replace with Zevora&apos;s founding story before launch.
               </p>
             </div>
@@ -126,14 +133,13 @@ export default function InfoPage({ kind }: { kind: InfoPageKind }) {
                 Questions about bulk orders, custom dates, or resin art photos? Send us a note and we will reply within 24 hours.
               </p>
               <div className="glass-card space-y-3 rounded-3xl p-5 text-sm text-wine">
-                <p className="flex items-center gap-2.5">
+                <a
+                  href={`mailto:${BRAND_INFO.supportEmail}`}
+                  className="flex items-center gap-2.5 transition hover:text-gold-dark"
+                >
                   <Mail className="h-4 w-4 text-gold-dark" />
                   {BRAND_INFO.supportEmail}
-                </p>
-                <p className="flex items-center gap-2.5">
-                  <Phone className="h-4 w-4 text-gold-dark" />
-                  {BRAND_INFO.supportPhone}
-                </p>
+                </a>
               </div>
             </div>
 
