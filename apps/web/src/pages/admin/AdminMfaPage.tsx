@@ -216,6 +216,9 @@ export default function AdminMfaPage() {
                 {verifying ? 'Verifying...' : 'Verify Session'}
               </button>
             </div>
+            <p className="text-[11px] text-amber-800">
+              To add or replace an authenticator key, verify this session first.
+            </p>
           </form>
         )}
 
@@ -242,15 +245,17 @@ export default function AdminMfaPage() {
           </form>
         )}
 
-        <button
-          type="button"
-          onClick={() => void startSetup()}
-          disabled={settingUp || verifying}
-          className="btn-primary"
-        >
-          <ShieldCheck className="h-4 w-4" />
-          {settingUp ? 'Generating Key...' : 'Generate New Authenticator Key'}
-        </button>
+        {!needsVerify && (
+          <button
+            type="button"
+            onClick={() => void startSetup()}
+            disabled={settingUp || verifying}
+            className="btn-primary"
+          >
+            <ShieldCheck className="h-4 w-4" />
+            {settingUp ? 'Generating Key...' : 'Generate New Authenticator Key'}
+          </button>
+        )}
 
         {setupData && (
           <div className="space-y-4 rounded-xl border border-[#E5DBD6] bg-white p-4 text-xs">
