@@ -99,12 +99,6 @@ export default function CartPage() {
                             key={p.productId}
                             className="inline-flex items-center gap-1 rounded-full border border-wine/10 bg-blush/60 px-2.5 py-1 text-[11px] text-wine"
                           >
-                            {p.selectedColor && (
-                              <span
-                                className="h-2.5 w-2.5 rounded-full border border-white"
-                                style={{ backgroundColor: p.selectedColor.hex }}
-                              />
-                            )}
                             <span className="font-medium">{p.productName}</span>
                             {p.nameText && <span>· &ldquo;{p.nameText}&rdquo;</span>}
                           </span>

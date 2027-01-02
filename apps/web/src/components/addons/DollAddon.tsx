@@ -115,22 +115,21 @@ function OriginalFairyDollArt({
 export function DollAddon({ addOn, value, onChange }: DollAddonProps) {
   const isEnabled = Boolean(value);
   const characters = addOn.characters ?? [];
-  const colors = addOn.colors ?? [];
+  const defaultColor = addOn.colors?.[0] ?? { name: 'Default', hex: '#F0D06B' };
 
   const activeChar =
     characters.find((c) => c.id === value?.characterId) ?? characters[0];
-  const activeColor = value?.selectedColor ?? colors[0];
 
   const toggle = () => {
     if (isEnabled) {
       onChange(undefined);
       return;
     }
-    if (!activeChar || !activeColor) return;
+    if (!activeChar) return;
     onChange({
       characterId: activeChar.id,
       characterName: activeChar.name,
-      selectedColor: activeColor,
+      selectedColor: defaultColor,
     });
   };
 
@@ -143,7 +142,7 @@ export function DollAddon({ addOn, value, onChange }: DollAddonProps) {
       <div className="grid gap-6 p-5 sm:p-7 md:grid-cols-[240px_1fr]">
         <div className="relative h-64 md:h-auto">
           <OriginalFairyDollArt
-            dressHex={activeColor?.hex ?? '#F0D06B'}
+            dressHex={defaultColor.hex}
             characterName={activeChar?.name ?? 'Aurora'}
             hairAccent={activeChar?.accent ?? '#E8A7BA'}
           />
@@ -192,7 +191,7 @@ export function DollAddon({ addOn, value, onChange }: DollAddonProps) {
                       onChange({
                         characterId: ch.id,
                         characterName: ch.name,
-                        selectedColor: activeColor,
+                        selectedColor: defaultColor,
                       })
                     }
                     className={`rounded-2xl border px-3 py-2.5 text-left transition ${
@@ -203,41 +202,6 @@ export function DollAddon({ addOn, value, onChange }: DollAddonProps) {
                   >
                     <p className="text-xs font-bold">{ch.name}</p>
                     <p className="mt-0.5 text-[10px] text-ink-muted">{ch.trait}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Dress colour picker */}
-          <div>
-            <span className="label-text">Choose Dress Colour ({activeColor?.name})</span>
-            <div className="flex flex-wrap gap-2.5">
-              {colors.map((c) => {
-                const selected = activeColor?.name === c.name;
-                const isWhite = c.hex.toUpperCase() === '#F5F2EC';
-                return (
-                  <button
-                    key={c.name}
-                    type="button"
-                    onClick={() =>
-                      onChange({
-                        characterId: activeChar.id,
-                        characterName: activeChar.name,
-                        selectedColor: c,
-                      })
-                    }
-                    className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-semibold transition ${
-                      selected
-                        ? 'border-wine bg-wine text-ivory shadow-sm'
-                        : 'border-wine/15 bg-white text-ink hover:bg-blush/50'
-                    }`}
-                  >
-                    <span
-                      className={`h-4 w-4 rounded-full ${isWhite ? 'border border-stone-300' : ''}`}
-                      style={{ backgroundColor: c.hex }}
-                    />
-                    {c.name}
                   </button>
                 );
               })}

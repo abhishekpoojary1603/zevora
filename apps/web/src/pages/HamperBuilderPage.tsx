@@ -79,7 +79,6 @@ export default function HamperBuilderPage() {
           productName: p.name,
           productImage: p.image,
           nameText: '',
-          selectedColor: p.colorOptions[0],
           note: '',
         };
       }
@@ -104,7 +103,6 @@ export default function HamperBuilderPage() {
             productName: p.name,
             productImage: p.image,
             nameText: '',
-            selectedColor: p.colorOptions[0],
             note: '',
           }
       ),
@@ -293,7 +291,6 @@ export default function HamperBuilderPage() {
                 productName: product.name,
                 productImage: product.image,
                 nameText: '',
-                selectedColor: product.colorOptions[0],
                 note: '',
               };
               const isNewInTier =

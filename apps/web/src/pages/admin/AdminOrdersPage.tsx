@@ -341,8 +341,7 @@ export default function AdminOrdersPage() {
                   <ul className="mt-1.5 space-y-1 text-[#5A494E]">
                     {item.customisation.products.map((p) => (
                       <li key={p.productId}>
-                        <strong>{p.productName}:</strong> {p.nameText || '—'} ·{' '}
-                        {p.selectedColor?.name || 'Default'}
+                        <strong>{p.productName}:</strong> {p.nameText || '—'}
                         {p.note ? ` · Note: "${p.note}"` : ''}
                       </li>
                     ))}
@@ -352,7 +351,8 @@ export default function AdminOrdersPage() {
                       + {a.name}: {a.summary}
                     </p>
                   ))}
-                  {item.customisation.resinArt?.photoMediaId && (
+                  {item.customisation.resinArt?.variant === 'frame' &&
+                    item.customisation.resinArt?.photoMediaId && (
                     <div className="mt-2">
                       <ProofImage
                         mediaId={item.customisation.resinArt.photoMediaId}

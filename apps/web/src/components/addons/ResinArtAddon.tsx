@@ -19,6 +19,8 @@ export function ResinArtAddon({ addOn, value, onChange }: ResinArtAddonProps) {
   const { url: photoUrl } = useMediaUrl(value?.photoMediaId);
   const isEnabled = Boolean(value);
 
+  const defaultColor = addOn.colors?.[0] ?? { name: 'Default', hex: '#541320' };
+
   const toggle = () => {
     if (isEnabled) {
       onChange(undefined);
@@ -27,7 +29,7 @@ export function ResinArtAddon({ addOn, value, onChange }: ResinArtAddonProps) {
     onChange({
       variant: 'frame',
       nameText: '',
-      selectedColor: addOn.colors?.[0] ?? { name: 'Champagne Gold', hex: '#C9A45C' },
+      selectedColor: defaultColor,
     });
   };
 
@@ -55,7 +57,7 @@ export function ResinArtAddon({ addOn, value, onChange }: ResinArtAddonProps) {
       const base = value ?? {
         variant: 'frame' as const,
         nameText: '',
-        selectedColor: addOn.colors?.[0] ?? { name: 'Champagne Gold', hex: '#C9A45C' },
+        selectedColor: defaultColor,
       };
       onChange({ ...base, photoMediaId: mediaId, photoFileName: file.name });
       pushToast({
@@ -84,10 +86,9 @@ export function ResinArtAddon({ addOn, value, onChange }: ResinArtAddonProps) {
         <div className="relative aspect-square overflow-hidden rounded-2xl bg-ivory-warm md:aspect-auto md:h-full">
           <img
             src={
-              photoUrl ||
-              (value?.variant === 'keychain'
+              value?.variant === 'keychain'
                 ? '/assets/addons/resin-keychain.svg'
-                : addOn.image || '/assets/addons/resin-frame.svg')
+                : photoUrl || addOn.image || '/assets/addons/resin-frame.svg'
             }
             alt={addOn.name}
             loading="lazy"
@@ -97,13 +98,7 @@ export function ResinArtAddon({ addOn, value, onChange }: ResinArtAddonProps) {
             <Sparkles className="h-3 w-3 text-gold-light" />+{formatINR(addOn.price)}
           </span>
           {isEnabled && value?.nameText && (
-            <div
-              className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-white/50 px-3.5 py-1 text-xs font-semibold shadow-md backdrop-blur-md"
-              style={{
-                backgroundColor: `${value.selectedColor.hex}D9`,
-                color: value.selectedColor.hex.toUpperCase() === '#EAE5DD' ? '#2B171B' : '#FFF8F1',
-              }}
-            >
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-white/50 bg-wine/85 px-3.5 py-1 text-xs font-semibold text-ivory shadow-md backdrop-blur-md">
               {value.nameText}
             </div>
           )}
@@ -145,7 +140,16 @@ export function ResinArtAddon({ addOn, value, onChange }: ResinArtAddonProps) {
                       <button
                         key={v}
                         type="button"
-                        onClick={() => onChange({ ...value, variant: v })}
+                        onClick={() =>
+                          onChange({
+                            ...value,
+                            variant: v,
+                            // Keychain option does not support photo upload
+                            ...(v === 'keychain'
+                              ? { photoMediaId: undefined, photoFileName: undefined }
+                              : {}),
+                          })
+                        }
                         className={`rounded-xl border px-3 py-2.5 text-xs font-semibold capitalize transition ${
                           active
                             ? 'border-wine bg-wine text-ivory shadow-sm'
@@ -175,79 +179,50 @@ export function ResinArtAddon({ addOn, value, onChange }: ResinArtAddonProps) {
                 />
               </div>
 
-              {/* Tint */}
-              <div>
-                <span className="label-text">Colour Tint ({value.selectedColor.name})</span>
-                <div className="flex flex-wrap gap-2">
-                  {(addOn.colors ?? []).map((c) => {
-                    const active = value.selectedColor.name === c.name;
-                    return (
+              {/* Photo upload (Frame only — not shown for Keychain) */}
+              {value.variant === 'frame' && (
+                <div className="sm:col-span-2">
+                  <span className="label-text">Upload Photo (Optional)</span>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => void handleFileChange(e.target.files?.[0])}
+                  />
+                  {value.photoMediaId ? (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-gold/35 bg-white px-3 py-2">
+                      <span className="truncate text-xs font-medium text-wine">
+                        {value.photoFileName || 'Photo attached'}
+                      </span>
                       <button
-                        key={c.name}
                         type="button"
-                        title={c.name}
-                        aria-label={`Select ${c.name} resin tint`}
-                        onClick={() => onChange({ ...value, selectedColor: c })}
-                        className={`flex h-7 w-7 items-center justify-center rounded-full border-2 transition ${
-                          active ? 'scale-110 border-wine ring-2 ring-gold/45' : 'border-white shadow-sm'
-                        }`}
-                        style={{ backgroundColor: c.hex }}
+                        onClick={() =>
+                          onChange({
+                            ...value,
+                            photoMediaId: undefined,
+                            photoFileName: undefined,
+                          })
+                        }
+                        aria-label="Remove uploaded photo"
+                        className="rounded-full p-1 text-rose-700 hover:bg-rose-50"
                       >
-                        {active && (
-                          <Check
-                            className={`h-3.5 w-3.5 ${
-                              c.hex.toUpperCase() === '#EAE5DD' ? 'text-wine' : 'text-white'
-                            }`}
-                          />
-                        )}
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Photo upload (IndexedDB) */}
-              <div>
-                <span className="label-text">Upload Photo (Optional)</span>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => void handleFileChange(e.target.files?.[0])}
-                />
-                {value.photoMediaId ? (
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-gold/35 bg-white px-3 py-2">
-                    <span className="truncate text-xs font-medium text-wine">
-                      {value.photoFileName || 'Photo attached'}
-                    </span>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      onClick={() =>
-                        onChange({
-                          ...value,
-                          photoMediaId: undefined,
-                          photoFileName: undefined,
-                        })
-                      }
-                      aria-label="Remove uploaded photo"
-                      className="rounded-full p-1 text-rose-700 hover:bg-rose-50"
+                      disabled={uploading}
+                      onClick={() => fileRef.current?.click()}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-wine/30 bg-white px-3 py-2.5 text-xs font-medium text-wine transition hover:border-gold hover:bg-blush/40"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <ImagePlus className="h-4 w-4" />
+                      {uploading ? 'Saving photo...' : 'Choose photo from device'}
                     </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={uploading}
-                    onClick={() => fileRef.current?.click()}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-wine/30 bg-white px-3 py-2.5 text-xs font-medium text-wine transition hover:border-gold hover:bg-blush/40"
-                  >
-                    <ImagePlus className="h-4 w-4" />
-                    {uploading ? 'Saving photo...' : 'Choose photo from device'}
-                  </button>
-                )}
-              </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

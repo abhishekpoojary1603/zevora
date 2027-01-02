@@ -30,8 +30,7 @@ export function buildAddOnSnapshots(
       const summaryParts = [
         r.variant === 'frame' ? 'Frame' : 'Keychain',
         r.nameText ? `"${r.nameText}"` : '',
-        r.selectedColor.name,
-        r.photoMediaId ? 'Photo attached' : '',
+        r.variant === 'frame' && r.photoMediaId ? 'Photo attached' : '',
       ].filter(Boolean);
       snapshots.push({
         id: `${resinDef.id}-${customisation.id}`,
@@ -64,7 +63,7 @@ export function buildAddOnSnapshots(
         type: 'doll',
         name: dollDef.name,
         price: dollDef.price,
-        summary: `${customisation.doll.characterName} · ${customisation.doll.selectedColor.name}`,
+        summary: customisation.doll.characterName,
       });
     }
   }

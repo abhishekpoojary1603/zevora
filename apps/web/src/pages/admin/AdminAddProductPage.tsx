@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { PlusCircle } from 'lucide-react';
+import { ImagePlus, PlusCircle, Trash2 } from 'lucide-react';
 import { createProduct } from '../../services/catalogService';
+import { uploadProductImage } from '../../services/mediaStore';
 import { COLLECTIONS } from '../../data/catalog';
 import { useToastStore } from '../../store/useToastStore';
 import type { CollectionId, HamperTier } from '../../types';
@@ -9,6 +10,7 @@ import type { CollectionId, HamperTier } from '../../types';
 export default function AdminAddProductPage() {
   const navigate = useNavigate();
   const pushToast = useToastStore((s) => s.push);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Accessories');
@@ -18,12 +20,40 @@ export default function AdminAddProductPage() {
   const [lowStockThreshold, setLowStockThreshold] = useState('5');
   const [collectionId, setCollectionId] = useState<CollectionId>('gentlemans-affair');
   const [tier, setTier] = useState<HamperTier>('min');
-  const [image, setImage] = useState('/assets/collections/gentlemans-affair.jpg');
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [allowName, setAllowName] = useState(true);
   const [nameMaxLength, setNameMaxLength] = useState('12');
   const [allowNote, setAllowNote] = useState(true);
-  const [colorsText, setColorsText] = useState('Gold:#C9A45C, Wine:#541320, Cream:#F5EFE6');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    };
+  }, [imagePreviewUrl]);
+
+  const handleFileSelect = (file?: File) => {
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      pushToast({ title: 'Please upload a JPG, PNG, or WebP image', variant: 'error' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      pushToast({ title: 'Image must be 5 MB or smaller', variant: 'error' });
+      return;
+    }
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    setImageFile(file);
+    setImagePreviewUrl(URL.createObjectURL(file));
+  };
+
+  const clearImage = () => {
+    if (imagePreviewUrl) URL.revokeObjectURL(imagePreviewUrl);
+    setImageFile(null);
+    setImagePreviewUrl(null);
+    if (fileRef.current) fileRef.current.value = '';
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,17 +61,15 @@ export default function AdminAddProductPage() {
       pushToast({ title: 'Name and description are required', variant: 'error' });
       return;
     }
-
-    const parsedColors = colorsText
-      .split(',')
-      .map((pair) => {
-        const [n, h] = pair.split(':').map((s) => s.trim());
-        return n && /^#[0-9A-Fa-f]{6}$/.test(h || '') ? { name: n, hex: h } : null;
-      })
-      .filter((x): x is { name: string; hex: string } => Boolean(x));
+    if (!imageFile) {
+      pushToast({ title: 'Please upload a product photo', variant: 'error' });
+      return;
+    }
 
     setSaving(true);
     try {
+      const uploadedImageUrl = await uploadProductImage(imageFile);
+
       await createProduct({
         name: name.trim(),
         category: category.trim() || 'Keepsake',
@@ -51,12 +79,12 @@ export default function AdminAddProductPage() {
         lowStockThreshold: Math.max(1, Number(lowStockThreshold) || 5),
         collectionId,
         introducedInTier: tier,
-        image: image.trim() || '/assets/logo.jpeg',
+        image: uploadedImageUrl,
         allowName,
         nameMaxLength: Math.max(4, Number(nameMaxLength) || 12),
         allowNote,
         noteMaxLength: 60,
-        colorOptions: parsedColors.length > 0 ? parsedColors : [{ name: 'Classic Gold', hex: '#C9A45C' }],
+        colorOptions: [],
         previewArea: 'center',
         isActive: true,
       });
@@ -125,6 +153,9 @@ export default function AdminAddProductPage() {
           <div>
             <label className="label-text">Reference Price (₹)</label>
             <input type="number" min={0} value={price} onChange={(e) => setPrice(e.target.value)} className="input-field bg-white" />
+            <p className="mt-1 text-[10px] text-[#7A666C]">
+              Internal value only — customers pay the hamper tier price.
+            </p>
           </div>
         </div>
 
@@ -140,17 +171,64 @@ export default function AdminAddProductPage() {
           <div>
             <label className="label-text">Name Char Limit</label>
             <input type="number" min={4} max={24} value={nameMaxLength} onChange={(e) => setNameMaxLength(e.target.value)} className="input-field bg-white" />
+            <p className="mt-1 text-[10px] text-[#7A666C]">
+              Max letters a customer can enter for name/initials.
+            </p>
           </div>
         </div>
 
         <div>
-          <label className="label-text">Image Path</label>
-          <input value={image} onChange={(e) => setImage(e.target.value)} className="input-field bg-white font-mono text-xs" />
-        </div>
-
-        <div>
-          <label className="label-text">Colour Options (Name:#HEX, comma-separated)</label>
-          <input value={colorsText} onChange={(e) => setColorsText(e.target.value)} className="input-field bg-white text-xs" />
+          <span className="label-text">Product Image *</span>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="hidden"
+            onChange={(e) => handleFileSelect(e.target.files?.[0])}
+          />
+          {imagePreviewUrl ? (
+            <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[#E5DBD6] bg-white p-3">
+              <img
+                src={imagePreviewUrl}
+                alt="Product preview"
+                className="h-20 w-20 rounded-lg border border-[#E5DBD6] object-cover"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-semibold text-[#2B171B]">
+                  {imageFile?.name}
+                </p>
+                <p className="text-[11px] text-[#7A666C]">
+                  {imageFile ? `${(imageFile.size / 1024).toFixed(0)} KB` : ''}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  className="rounded-lg border border-[#E5DBD6] px-3 py-1.5 text-xs font-semibold text-[#541320] hover:bg-[#EFE6E1]"
+                >
+                  Change
+                </button>
+                <button
+                  type="button"
+                  onClick={clearImage}
+                  aria-label="Remove product image"
+                  className="rounded-lg border border-rose-200 p-1.5 text-rose-700 hover:bg-rose-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#541320]/30 bg-white px-4 py-6 text-xs font-semibold text-[#541320] transition hover:border-[#C9A45C] hover:bg-[#FCECE8]/40"
+            >
+              <ImagePlus className="h-5 w-5" />
+              Upload Product Image (JPG, PNG, or WebP · max 5 MB)
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-6 pt-1 text-xs font-medium">
@@ -166,7 +244,7 @@ export default function AdminAddProductPage() {
 
         <button type="submit" disabled={saving} className="btn-primary">
           <PlusCircle className="h-4 w-4" />
-          {saving ? 'Adding...' : 'Add Product to Catalog'}
+          {saving ? 'Uploading & Adding...' : 'Add Product to Catalog'}
         </button>
       </form>
     </div>

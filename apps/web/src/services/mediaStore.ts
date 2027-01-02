@@ -140,3 +140,70 @@ export async function getSignedMediaUrl(uploadId: string): Promise<string | null
   if (signErr || !signed?.signedUrl) return null;
   return signed.signedUrl;
 }
+
+const PRODUCT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const ALLOWED_PRODUCT_MIME = new Map<string, string>([
+  ['image/jpeg', 'jpg'],
+  ['image/png', 'png'],
+  ['image/webp', 'webp'],
+]);
+
+async function detectImageExt(file: Blob): Promise<'jpg' | 'png' | 'webp' | null> {
+  const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'jpg';
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return 'png';
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'webp';
+  }
+  return null;
+}
+
+/**
+ * Admin-only upload to the public-read `product-images` Supabase Storage bucket.
+ * Validates MIME type, magic bytes, and 5 MB limit, and stores under a random UUID.
+ */
+export async function uploadProductImage(file: File): Promise<string> {
+  const sb = requireSupabaseClient();
+  if (!ALLOWED_PRODUCT_MIME.has(file.type)) {
+    throw new Error('Only JPEG, PNG, or WebP images are supported.');
+  }
+  if (file.size > PRODUCT_IMAGE_MAX_BYTES) {
+    throw new Error('Product image must be 5 MB or smaller.');
+  }
+  const detectedExt = await detectImageExt(file);
+  if (!detectedExt) {
+    throw new Error('Invalid image file. Please select a real JPG, PNG, or WebP photo.');
+  }
+
+  const fileName = `${crypto.randomUUID()}.${detectedExt}`;
+  const contentType =
+    detectedExt === 'jpg' ? 'image/jpeg' : detectedExt === 'png' ? 'image/png' : 'image/webp';
+
+  const { error } = await sb.storage
+    .from('product-images')
+    .upload(fileName, file, { contentType, upsert: false });
+  if (error) throw new Error(error.message);
+
+  const { data } = sb.storage.from('product-images').getPublicUrl(fileName);
+  return data.publicUrl;
+}

@@ -356,9 +356,7 @@ export default function CheckoutPage() {
                           {item.customisation.products
                             .map(
                               (p) =>
-                                `${p.productName}${p.nameText ? ` ("${p.nameText}")` : ''}${
-                                  p.selectedColor ? ` - ${p.selectedColor.name}` : ''
-                                }`
+                                `${p.productName}${p.nameText ? ` ("${p.nameText}")` : ''}`
                             )
                             .join(' · ')}
                         </p>
